@@ -137,6 +137,7 @@ public enum CoreMethod: String, Sendable {
     case logsTail = "logs.tail"
     case serviceInstances = "service.instances"
     case serviceInstanceLifecycle = "service.instance.lifecycle"
+    case serviceDataBackup = "service.data.backup"
 }
 
 public enum RequestParams: Codable, Equatable, Sendable {
@@ -164,6 +165,7 @@ public enum RequestParams: Codable, Equatable, Sendable {
     case dnsInstall(DNSInstallRequest)
     case logsTail(LogsTailRequest)
     case serviceInstanceLifecycle(ServiceInstanceLifecycleRequest)
+    case serviceDataBackup(ServiceDataBackupRequest)
     case empty
     case raw(JSONValue)
 
@@ -193,6 +195,7 @@ public enum RequestParams: Codable, Equatable, Sendable {
         case .dnsInstall(let value): try value.encode(to: encoder)
         case .logsTail(let value): try value.encode(to: encoder)
         case .serviceInstanceLifecycle(let value): try value.encode(to: encoder)
+        case .serviceDataBackup(let value): try value.encode(to: encoder)
         case .empty: try EmptyParams().encode(to: encoder)
         case .raw(let value): try value.encode(to: encoder)
         }
@@ -217,6 +220,7 @@ public enum RequestParams: Codable, Equatable, Sendable {
             if fields["workingDirectory"] != nil, fields.count == 1, let params = try? IPCCodec.decode(PHPResolveRequest.self, from: IPCCodec.encode(value)) { self = .phpResolve(params); return }
             if fields["takeover"] != nil, let params = try? IPCCodec.decode(DNSInstallRequest.self, from: IPCCodec.encode(value)) { self = .dnsInstall(params); return }
             if fields["id"] != nil, fields["lines"] != nil, let params = try? IPCCodec.decode(LogsTailRequest.self, from: IPCCodec.encode(value)) { self = .logsTail(params); return }
+            if fields["backupAction"] != nil, let params = try? IPCCodec.decode(ServiceDataBackupRequest.self, from: IPCCodec.encode(value)) { self = .serviceDataBackup(params); return }
             if fields["action"] != nil, fields["name"] != nil, let params = try? IPCCodec.decode(ServiceInstanceLifecycleRequest.self, from: IPCCodec.encode(value)) { self = .serviceInstanceLifecycle(params); return }
             if fields["routeID"] != nil, fields["projectID"] != nil, let params = try? IPCCodec.decode(RouteProjectAssociationRequest.self, from: IPCCodec.encode(value)) { self = .routeAssociation(params); return }
             if fields["routeID"] != nil, fields["projectID"] != nil, fields["expectedCurrentSocket"] != nil, let params = try? IPCCodec.decode(RoutePHPTargetUpdateRequest.self, from: IPCCodec.encode(value)) { self = .routePHPTargetUpdate(params); return }
@@ -660,6 +664,25 @@ public struct ServiceInstanceInventoryResult: Codable, Equatable, Sendable {
     public init(entries: [ServiceInstanceInventoryEntryWire]) { self.entries = entries }
 }
 
+public enum ServiceDataBackupAction: String, Codable, Sendable { case create, inspect, verify, preview, apply }
+public struct ServiceDataBackupRequest: Codable, Equatable, Sendable {
+    public let backupAction: ServiceDataBackupAction
+    public let kind: ProjectServiceKind?
+    public let name: String?
+    public let path: String
+    public let token: String?
+    public init(backupAction: ServiceDataBackupAction, kind: ProjectServiceKind? = nil, name: String? = nil, path: String, token: String? = nil) { self.backupAction = backupAction; self.kind = kind; self.name = name; self.path = path; self.token = token }
+}
+public struct ServiceDataBackupResult: Codable, Equatable, Sendable {
+    public let backupAction: ServiceDataBackupAction
+    public let backup: ServiceDataBackupInspection?
+    public let token: String?
+    public let expiresAt: Date?
+    public let recoveryPath: String?
+    public let retainedRollbackPath: String?
+    public init(backupAction: ServiceDataBackupAction, backup: ServiceDataBackupInspection? = nil, token: String? = nil, expiresAt: Date? = nil, recoveryPath: String? = nil, retainedRollbackPath: String? = nil) { self.backupAction = backupAction; self.backup = backup; self.token = token; self.expiresAt = expiresAt; self.recoveryPath = recoveryPath; self.retainedRollbackPath = retainedRollbackPath }
+}
+
 public enum ServiceInstanceLifecycleAction: String, Codable, Sendable { case create, status, start, stop, remove }
 public struct ServiceInstanceLifecycleRequest: Codable, Equatable, Sendable {
     public let kind: ProjectServiceKind
@@ -729,6 +752,7 @@ public enum ResponseResult: Codable, Equatable, Sendable {
     case logsTail(LogsTailResult)
     case serviceInstances(ServiceInstanceInventoryResult)
     case serviceInstanceLifecycle(ServiceInstanceLifecycleResult)
+    case serviceDataBackup(ServiceDataBackupResult)
     case raw(JSONValue)
 
     public func encode(to encoder: Encoder) throws {
@@ -778,6 +802,7 @@ public enum ResponseResult: Codable, Equatable, Sendable {
         case .logsTail(let value): try value.encode(to: encoder)
         case .serviceInstances(let value): try value.encode(to: encoder)
         case .serviceInstanceLifecycle(let value): try value.encode(to: encoder)
+        case .serviceDataBackup(let value): try value.encode(to: encoder)
         case .raw(let value): try value.encode(to: encoder)
         }
     }
@@ -833,6 +858,7 @@ public enum ResponseResult: Codable, Equatable, Sendable {
         else if fields["logs"] != nil, let result = try? IPCCodec.decode(LogsCatalogResult.self, from: data) { self = .logsCatalog(result) }
         else if fields["tail"] != nil, let result = try? IPCCodec.decode(LogsTailResult.self, from: data) { self = .logsTail(result) }
         else if fields["entries"] != nil, let result = try? IPCCodec.decode(ServiceInstanceInventoryResult.self, from: data) { self = .serviceInstances(result) }
+        else if fields["backupAction"] != nil, let result = try? IPCCodec.decode(ServiceDataBackupResult.self, from: data) { self = .serviceDataBackup(result) }
         else if fields["health"] != nil, let result = try? IPCCodec.decode(ServiceInstanceLifecycleResult.self, from: data) { self = .serviceInstanceLifecycle(result) }
         else { self = .raw(value) }
     }

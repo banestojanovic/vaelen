@@ -283,6 +283,109 @@ private actor StartupRaceDNSHelper: PrivilegedDNSHelper {
 }
 
 final class DispatcherTests: XCTestCase {
+    func testVerifiedRestoreSurvivesPartiallyFailedRollbackCleanup() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("restore-cleanup-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent("target")
+        let stage = root.appendingPathComponent("stage")
+        let rollback = root.appendingPathComponent("rollback")
+        for directory in [target, stage] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        try Data("old".utf8).write(to: target.appendingPathComponent("db"))
+        try Data("old-extra".utf8).write(to: target.appendingPathComponent("extra"))
+        try Data("restored".utf8).write(to: stage.appendingPathComponent("db"))
+        let recovery = root.appendingPathComponent("recovery.bundle")
+        _ = try ServiceDataBackupStore.create(from: target, at: recovery, engine: "valkey", instance: "main", packageIdentifier: "valkey-9")
+        let retained = try CoreRequestDispatcher.installVerifiedServiceData(from: stage, replacing: target, rollback: rollback, expectedCurrentDigest: ServiceDataBackupStore.digestTree(target), expectedRestoredDigest: ServiceDataBackupStore.digestTree(stage), removeRollback: { path in
+            try FileManager.default.removeItem(at: path.appendingPathComponent("db"))
+            throw CocoaError(.fileWriteNoPermission)
+        })
+        XCTAssertEqual(retained, rollback.path)
+        XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("db")), Data("restored".utf8))
+        XCTAssertEqual(try Data(contentsOf: rollback.appendingPathComponent("extra")), Data("old-extra".utf8))
+        XCTAssertEqual(try ServiceDataBackupStore.verify(recovery).manifest.files.count, 2)
+        let result = ServiceDataBackupResult(backupAction: .apply, recoveryPath: recovery.path, retainedRollbackPath: retained)
+        XCTAssertEqual(try IPCCodec.decode(ServiceDataBackupResult.self, from: IPCCodec.encode(result)), result)
+    }
+
+    func testRestoreVerificationFailureRollsBackBeforeCleanup() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("restore-verification-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent("target")
+        let stage = root.appendingPathComponent("stage")
+        let rollback = root.appendingPathComponent("rollback")
+        for directory in [target, stage] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        try Data("old".utf8).write(to: target.appendingPathComponent("db"))
+        try Data("corrupt".utf8).write(to: stage.appendingPathComponent("db"))
+        XCTAssertThrowsError(try CoreRequestDispatcher.installVerifiedServiceData(from: stage, replacing: target, rollback: rollback, expectedCurrentDigest: ServiceDataBackupStore.digestTree(target), expectedRestoredDigest: "different-digest", removeRollback: { _ in
+            XCTFail("unverified installation must not delete the old data")
+        }))
+        XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("db")), Data("old".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rollback.path))
+    }
+
+    func testBackupAndProjectMutationsReserveBeforeStartupBarrier() async throws {
+        for backupFirst in [false, true] {
+            for mutation in [
+                IPCRequest(method: .projectActivate, params: .projectEnvironment(.init(selector: "missing", workingDirectory: "/tmp"))),
+                IPCRequest(method: .projectPHP, params: .projectPHP(.init(selector: "missing", workingDirectory: "/tmp", version: "8.4"))),
+                IPCRequest(method: .projectPHP, params: .projectPHP(.init(selector: "missing", workingDirectory: "/tmp", useDefault: true)))
+            ] {
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent("backup-admission-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: root) }
+                let store = try SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))
+                let intents = ServiceIntentStore(url: root.appendingPathComponent("intents.json"))
+                try intents.set("caddy", enabled: true)
+                let router = GatedRestoreRouter()
+                let dispatcher = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 1), registry: ProjectRegistry(store: store), router: router, serviceIntents: intents)
+                await dispatcher.restoreServicesOnStartup()
+                await router.waitUntilStarted()
+                let backup = IPCRequest(method: .serviceDataBackup, params: .serviceDataBackup(.init(backupAction: .inspect, path: root.appendingPathComponent("missing.bundle").path)))
+                let first = Task { await dispatcher.dispatch(backupFirst ? backup : mutation, handshaken: true) }
+                try await Task.sleep(for: .milliseconds(50))
+                let completed = CompletionFlag()
+                let second = Task {
+                    let result = await dispatcher.dispatch(backupFirst ? mutation : backup, handshaken: true)
+                    completed.markCompleted()
+                    return result
+                }
+                for _ in 0..<50 where !completed.isCompleted() { try await Task.sleep(for: .milliseconds(5)) }
+                XCTAssertTrue(completed.isCompleted(), "conflicting admission must reject before waiting for startup recovery")
+                if backupFirst {
+                    let read = await dispatcher.dispatch(.init(method: .projectPHP, params: .projectPHP(.init(selector: "missing", workingDirectory: "/tmp"))), handshaken: true)
+                    XCTAssertFalse(read.response.error?.message.contains("backup or restore") ?? false, "read-only PHP selection remains available")
+                }
+                await router.release()
+                _ = await first.value
+                let rejected = await second.value
+                XCTAssertEqual(rejected.response.error?.code, .invalidRequest)
+                XCTAssertTrue(rejected.response.error?.message.contains("in progress") ?? false)
+                let after = await dispatcher.dispatch(backup, handshaken: true)
+                XCTAssertFalse(after.response.error?.message.contains("in progress") ?? false, "reservation is released after failure")
+            }
+        }
+    }
+
+    func testServiceDataBackupInspectAndVerifyNeedNoServiceTarget() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("service-backup-dispatch-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data("payload".utf8).write(to: source.appendingPathComponent("value"))
+        let bundle = root.appendingPathComponent("bundle", isDirectory: true)
+        _ = try ServiceDataBackupStore.create(from: source, at: bundle, engine: "postgresql", instance: "main", packageIdentifier: "postgresql-18.6")
+        let store = try SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))
+        let dispatcher = try CoreRequestDispatcher(runtime: .init(version: "test", pid: 1), registry: ProjectRegistry(store: store))
+        for action in [ServiceDataBackupAction.inspect, .verify] {
+            let response = await dispatcher.dispatch(.init(method: .serviceDataBackup, params: .serviceDataBackup(.init(backupAction: action, path: bundle.path))), handshaken: true).response
+            guard case .serviceDataBackup(let result)? = response.result else { return XCTFail("expected \(action) result, got \(String(describing: response.error))") }
+            XCTAssertEqual(result.backupAction, action)
+            XCTAssertEqual(result.backup?.manifest.instance, "main")
+        }
+        let encoded = try IPCCodec.encode(IPCRequest(method: .serviceDataBackup, params: .serviceDataBackup(.init(backupAction: .verify, path: bundle.path))))
+        let decoded = try IPCCodec.decode(IPCRequest.self, from: encoded)
+        XCTAssertEqual(try decoded.params?.decode(ServiceDataBackupRequest.self).backupAction, .verify)
+    }
+
     func testProjectRouteCreationRetriesWithSameDurableRouteID() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-route-activation-\(UUID().uuidString)", isDirectory: true)
         let projectRoot = root.appendingPathComponent("shop", isDirectory: true)

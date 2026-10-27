@@ -13,6 +13,34 @@ final class ServiceInventoryOutputTests: XCTestCase {
         XCTAssertTrue(CLIDocumentation.focusedText(for: ["service", "postgresql"]).contains("service postgresql create"))
     }
 
+    func testBackupPathsResolveInCallingDirectoryBeforeIPC() throws {
+        for arguments in [
+            ["create", "postgresql", "main", "backups/../main.bundle"],
+            ["inspect", "backups/../main.bundle"],
+            ["verify", "backups/../main.bundle"],
+            ["preview", "postgresql", "main", "backups/../main.bundle"],
+            ["apply", "postgresql", "main", "backups/../main.bundle", "--token", "one-use"]
+        ] {
+            guard case .serviceDataBackup(let request, _) = try VaelenCLIMain.parse(["service", "backup"] + arguments) else { return XCTFail("missing backup request") }
+            XCTAssertEqual(request.path, URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("main.bundle").standardizedFileURL.path)
+        }
+        let expandedHomePath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Backups/main.bundle").path
+        guard case .serviceDataBackup(let request, _) = try VaelenCLIMain.parse(["service", "backup", "inspect", expandedHomePath]) else { return XCTFail("missing backup request") }
+        XCTAssertEqual(request.path, expandedHomePath)
+    }
+
+    func testServiceDataBackupCommandsParseExactShapes() throws {
+        guard case .serviceDataBackup(let create, json: false) = try VaelenCLIMain.parse(["service", "backup", "create", "postgresql", "shop-db", "/backups/shop.bundle"]), create.backupAction == .create, create.path == "/backups/shop.bundle" else { return XCTFail("backup create did not parse") }
+        guard case .serviceDataBackup(let inspect, json: true) = try VaelenCLIMain.parse(["service", "backup", "inspect", "/backups/shop.bundle", "--json"]), inspect.backupAction == .inspect, inspect.kind == nil else { return XCTFail("backup inspect did not parse") }
+        guard case .serviceDataBackup(let verify, json: false) = try VaelenCLIMain.parse(["service", "backup", "verify", "/backups/shop.bundle"]), verify.backupAction == .verify, verify.kind == nil else { return XCTFail("backup verify did not parse") }
+        guard case .serviceDataBackup(let preview, json: false) = try VaelenCLIMain.parse(["service", "backup", "preview", "valkey", "cache", "/backups/cache.bundle"]), preview.kind == .valkey else { return XCTFail("backup preview did not parse") }
+        guard case .serviceDataBackup(let apply, json: false) = try VaelenCLIMain.parse(["service", "backup", "apply", "mysql", "default", "/backups/mysql.bundle", "--token", "one-use"]), apply.token == "one-use" else { return XCTFail("backup apply did not parse") }
+        for args in [["service", "backup", "create", "mailpit", "default", "/x"], ["service", "backup", "inspect"], ["service", "backup", "preview", "postgresql", "main", "/x", "extra"], ["service", "backup", "apply", "postgresql", "main", "/x", "--token"], ["service", "backup", "verify", "/x", "--json", "--json"]] {
+            XCTAssertThrowsError(try VaelenCLIMain.parse(args), "Expected rejection for \(args)")
+        }
+        XCTAssertTrue(CLIDocumentation.focusedText(for: ["service", "backup"]).contains("service backup preview"))
+    }
+
     func testServiceInstancesParsingAndOutput() throws {
         guard case .serviceInstances(json: false) = try VaelenCLIMain.parse(["service", "instances"]) else { return XCTFail("service instances did not parse") }
         guard case .serviceInstances(json: true) = try VaelenCLIMain.parse(["service", "instances", "--json"]) else { return XCTFail("service instances --json did not parse") }

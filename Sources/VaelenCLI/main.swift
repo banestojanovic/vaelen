@@ -82,6 +82,7 @@ enum CLICommand {
     case mailpitOpen
     case serviceList(json: Bool)
     case serviceInstances(json: Bool)
+    case serviceDataBackup(ServiceDataBackupRequest, json: Bool)
     case postgresqlInstance(ServiceInstanceLifecycleAction, name: String, port: Int?, json: Bool)
     case valkeyInstance(ServiceInstanceLifecycleAction, name: String, port: Int?, json: Bool)
     case serviceAvailable(json: Bool)
@@ -358,6 +359,10 @@ struct VaelenCLIMain {
             }
             fail(message(for: error), code: 1)
         }
+    }
+
+    private static func absoluteBackupPath(_ path: String) -> String {
+        URL(fileURLWithPath: (path as NSString).expandingTildeInPath, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)).standardizedFileURL.path
     }
 
     static func parse(_ args: [String]) throws -> CLICommand {
@@ -650,6 +655,30 @@ struct VaelenCLIMain {
             switch args[1] {
             case "list": return .serviceList(json: try optionalJSONOption(Array(args.dropFirst(2))))
             case "instances": return .serviceInstances(json: try optionalJSONOption(Array(args.dropFirst(2))))
+            case "backup":
+                guard args.count >= 4 else { throw CLIError.message("Usage: val service backup <create|inspect|verify|preview|apply> ...") }
+                let action = ServiceDataBackupAction(rawValue: args[2])
+                guard let action else { throw CLIError.usage }
+                let tail = Array(args.dropFirst(3))
+                guard tail.filter({ $0 == "--json" }).count <= 1, !tail.contains("--json") || tail.last == "--json" else { throw CLIError.usage }
+                let json = tail.last == "--json"
+                let values = tail.filter { $0 != "--json" }
+                let request: ServiceDataBackupRequest
+                switch action {
+                case .create:
+                    guard values.count == 3, let kind = ProjectServiceKind(rawValue: values[0]), [ProjectServiceKind.mysql, .postgresql, .valkey].contains(kind), (try? ProjectInstanceName(values[1])) != nil else { throw CLIError.message("Usage: val service backup create <mysql|postgresql|valkey> <instance> <new-bundle-path> [--json].") }
+                    request = .init(backupAction: action, kind: kind, name: values[1], path: absoluteBackupPath(values[2]))
+                case .inspect, .verify:
+                    guard values.count == 1 else { throw CLIError.usage }
+                    request = .init(backupAction: action, path: absoluteBackupPath(values[0]))
+                case .preview:
+                    guard values.count == 3, let kind = ProjectServiceKind(rawValue: values[0]), [ProjectServiceKind.mysql, .postgresql, .valkey].contains(kind), (try? ProjectInstanceName(values[1])) != nil else { throw CLIError.message("Usage: val service backup preview <mysql|postgresql|valkey> <instance> <bundle-path> [--json].") }
+                    request = .init(backupAction: action, kind: kind, name: values[1], path: absoluteBackupPath(values[2]))
+                case .apply:
+                    guard values.count == 5, values[3] == "--token", let kind = ProjectServiceKind(rawValue: values[0]), [ProjectServiceKind.mysql, .postgresql, .valkey].contains(kind), (try? ProjectInstanceName(values[1])) != nil else { throw CLIError.message("Usage: val service backup apply <mysql|postgresql|valkey> <instance> <bundle-path> --token <preview-token> [--json].") }
+                    request = .init(backupAction: action, kind: kind, name: values[1], path: absoluteBackupPath(values[2]), token: values[4])
+                }
+                return .serviceDataBackup(request, json: json)
             case "postgresql":
                 guard args.count >= 4,
                       let action = ServiceInstanceLifecycleAction(rawValue: args[2]),
@@ -1253,6 +1282,18 @@ struct VaelenCLIMain {
             }
         case .serviceInstances(let json):
             print(try ServiceInstanceInventoryFormatter.render(await client.serviceInstances(), json: json))
+        case .serviceDataBackup(let request, let json):
+            let result = try await client.serviceDataBackup(request)
+            if json { print(String(decoding: try IPCCodec.encode(result), as: UTF8.self)) }
+            else {
+                let rows: [(String, String)]
+                if let backup = result.backup {
+                    rows = [("Bundle", request.path), ("Engine", backup.manifest.engine), ("Instance", backup.manifest.instance), ("Package", backup.manifest.packageIdentifier), ("Files", String(backup.manifest.files.count)), ("SHA-256", backup.bundleSHA256)] + (result.token.map { [("Restore token", $0), ("Expires", ISO8601DateFormatter().string(from: result.expiresAt ?? Date()))] } ?? []) + (result.recoveryPath.map { [("Recovery bundle", $0)] } ?? [])
+                } else if let recoveryPath = result.recoveryPath { rows = [("Restored", request.path), ("Recovery bundle", recoveryPath)] }
+                else { rows = [("Bundle", request.path), ("Result", request.backupAction.rawValue)] }
+                let cleanupRows = result.retainedRollbackPath.map { [("Warning", "Restored successfully; old data cleanup failed. Retained rollback: \($0)")] } ?? []
+                print(HumanOutput.report("Service data backup", rows: rows + cleanupRows))
+            }
         case .postgresqlInstance(let action, let name, let port, let json):
             let result = try await client.serviceInstanceLifecycle(.init(action: action, name: name, port: port))
             if json { print(String(decoding: try IPCCodec.encode(result), as: UTF8.self)) }

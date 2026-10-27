@@ -336,6 +336,7 @@ public actor VaelenCoreClient {
     public func logsCatalog() async throws -> [CoreLogEntry] { guard case .logsCatalog(let result) = try result(from: await send(IPCRequest(method: .logsCatalog))) else { throw CoreClientError.invalidResponse }; return result.logs }
     public func serviceInstances() async throws -> ServiceInstanceInventoryResult { guard case .serviceInstances(let result) = try result(from: await send(IPCRequest(method: .serviceInstances))) else { throw CoreClientError.invalidResponse }; return result }
     public func serviceInstanceLifecycle(_ request: ServiceInstanceLifecycleRequest) async throws -> ServiceInstanceLifecycleResult { guard case .serviceInstanceLifecycle(let result) = try result(from: await send(IPCRequest(method: .serviceInstanceLifecycle, params: .serviceInstanceLifecycle(request)))) else { throw CoreClientError.invalidResponse }; return result }
+    public func serviceDataBackup(_ request: ServiceDataBackupRequest) async throws -> ServiceDataBackupResult { guard case .serviceDataBackup(let result) = try result(from: await send(IPCRequest(method: .serviceDataBackup, params: .serviceDataBackup(request)))) else { throw CoreClientError.invalidResponse }; return result }
     public func logsTail(id: String, lines: Int) async throws -> CoreLogTail { guard case .logsTail(let result) = try result(from: await send(IPCRequest(method: .logsTail, params: .logsTail(.init(id: id, lines: lines))))) else { throw CoreClientError.invalidResponse }; return result.tail }
 
     public func disconnect() async {
