@@ -5,11 +5,11 @@ Read the Current block, then `AGENTS.md`, `docs/NEXT-PLAN.md`, and the relevant 
 ## Current
 
 Updated 2026-10-28 by Codex.
-Done: Completed project-service lifecycle recovery (`a075d92`). Recorded a pending default and bounded acceptance for a distinct Valkey 9.1.3 package and explicit data-safe update path (`8ecd4b7`).
-Checked: Focused lifecycle/recovery suites and the package-backed Core restart fixture passed with four healthy changed-PID records, zero skips, and confirmed cleanup. One fresh Sol review found no actionable issues. Full `Scripts/test.sh` fails on existing PHP provider cache/release expectations; documentation diff checks passed.
-Unverified: Valkey update default awaits owner confirmation. No package resolution or installation behavior changed. Installed app restart/update and package release gates remain open.
-Next: Review recent PHP artifact and metadata redirects. Reproduce the behavior described in `.audit/php-artifact-redirect.todo.md` and `.audit/php-metadata-redirect.todo.md`, then record any user-visible gap.
-Traps: The real PostgreSQL/Valkey fixture passed in the main environment; nested Codex workspace sandboxing blocked PostgreSQL shared-memory creation. Do not treat that sandbox error as a product failure. Preserve all unrelated dirty files and audit artifacts.
+Done: Completed project-service lifecycle recovery (`a075d92`), recorded the pending Valkey 9.1.3 update proposal (`8ecd4b7`), and verified the existing PHP artifact/metadata redirect fixes (`91b689c`).
+Checked: Package-backed Core restart passed with four healthy changed-PID records, zero skips, and confirmed cleanup. Focused lifecycle and redirect filters passed. One fresh Sol review found no actionable issues. Full `Scripts/test.sh` still fails on unrelated PHP provider cache/release expectations.
+Unverified: Valkey update default awaits owner confirmation; package resolution/installation remain unchanged. Installed app restart/update and package release gates remain open.
+Next: Validate schema 9 update compatibility. Inspect `.audit/schema9-update.todo.md`, then use isolated update fixtures while preserving rollback and recovery guarantees.
+Traps: The real PostgreSQL/Valkey fixture passed in the main environment; nested Codex workspace sandboxing blocked PostgreSQL shared-memory creation. Preserve all unrelated dirty files and audit artifacts.
 
 Remaining storage items, inspected 2026-10-28:
 - `~/Library/Application Support/Vaelen-dev-harness` is 5.2 GiB. It holds 16 dated updater runs, each with a `state-v8-before.sqlite` registry snapshot (six or seven project records), run evidence, and old `app-before.app` copies; one run also has `legacy-system-app.app`. Five previous-app backups are in `legacy-application-backups/`. No Vaelen processes were running. User explicitly authorized removing this directory; the removal command was rejected again by automatic review (`rm -f style commands are not permitted`). Do not retry it through another deletion method.
