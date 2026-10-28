@@ -5,11 +5,11 @@ Read the Current block, then `AGENTS.md`, `docs/NEXT-PLAN.md`, and the relevant 
 ## Current
 
 Updated 2026-10-28 by Codex.
-Done: Auto-shift now starts a fresh session from the invoking client: Claude Code uses `claude -p`; Codex uses `codex exec` with `gpt-6-luna` and the workspace-write sandbox supplied by `--approve-for-me`. Yuva has the same routing.
-Checked: `bash -n` and mocked Claude/Codex launcher smoke checks passed in both repositories; `git diff --check` passed. Codex launcher uses the supported `--approve-for-me` with workspace-write for unattended approval routing. No product tests apply to these workflow changes.
-Unverified: No real unattended queue round has completed yet.
-Next: Invoke `$auto-shift` in Codex or `/auto-shift` in Claude Code to continue the current queue item. The requested `Vaelen-dev-harness` removal remains blocked by automatic review.
-Traps: `.audit/` contains active TODOs. Cleanup already reclaimed about 9.2 GiB of Swift builds, removed Vaelen DerivedData and generated verification records, and removed 10 Python bytecode cache files. `~/Library/Caches/com.apple.python/private/tmp` is now empty. About 49 GiB is available.
+Done: Completed PostgreSQL and Valkey project-service lifecycle recovery, invalid data-directory readiness, and actual Core process restart acceptance for MySQL, Mailpit, PostgreSQL, and Valkey. Commit `a075d92`.
+Checked: Focused lifecycle/recovery suites passed. The package-backed restart fixture passed with four healthy changed-PID records, zero skips, and confirmed cleanup. One fresh Sol review found no actionable issues. `git diff --check` passed. Full `Scripts/test.sh` still fails on unavailable/mismatched PHP provider cache fixtures and a release expectation.
+Unverified: Installed-app restart/update recovery and package distribution gates remain open. Full-suite PHP provider failures are outside this item.
+Next: Complete the service package lane. Inspect `.audit/project-service-package-lane.todo.md`, define acceptance, and write bounded tests before changing package resolution or installation.
+Traps: The local PostgreSQL/Valkey package set is `/private/tmp/vaelen-service-package-acceptance-20261027/packages`. The real process fixture passed in the main environment, but nested Codex workspace sandboxing blocked PostgreSQL shared-memory creation. Do not treat that sandbox error as a product failure. Preserve all unrelated dirty files and audit artifacts.
 
 Remaining storage items, inspected 2026-10-28:
 - `~/Library/Application Support/Vaelen-dev-harness` is 5.2 GiB. It holds 16 dated updater runs, each with a `state-v8-before.sqlite` registry snapshot (six or seven project records), run evidence, and old `app-before.app` copies; one run also has `legacy-system-app.app`. Five previous-app backups are in `legacy-application-backups/`. No Vaelen processes were running. User explicitly authorized removing this directory; the removal command was rejected again by automatic review (`rm -f style commands are not permitted`). Do not retry it through another deletion method.
