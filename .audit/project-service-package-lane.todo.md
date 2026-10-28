@@ -29,8 +29,25 @@
 - Valkey is repeatable on this host and toolchain: both archive digests are `c66a00031a445c96474c8a9d95071ea74d5cd6b4d13b55f25b66d1a5f72477a5` with zero payload inventory differences.
 - PostgreSQL is not yet repeatable: archive digests are `c80bd521a3270bb0fa29a0f7c0e5af9c70535f445eb84335b8e0b57cfa14d611` and `956e8120bc584fc11fa376c97c9bcdddf2b4f5cd6a62dced84a10726a6225d57`. Only `bin/postgres` differs; its Mach-O UUID and build-root suffixes embedded in configure arguments vary. Do not strip the UUID or rewrite the binary to claim repeatability.
 - The emitted manifest records same-host repeatability separately for each package. Its release gates remain open for complete license review, authenticated upstream provenance, signing/notarization, and execution on macOS 14.
+- The 2026-10-27 freshness check found the pinned Valkey 9.1.2 package is behind official Valkey 9.1.3, released 2026-10-26 with SECURITY urgency and a heap-buffer-overflow fix (GHSA-f4q9-j22m-xqq9). The package lane must not ship 9.1.2 without an explicit risk decision. Existing Vaelen records, project declarations, and health checks identify the exact `valkey-9.1.2` package, so replacing its bytes in place would falsify durable package identity. Add 9.1.3 with an explicit compatibility/update path, then rerun package and service lifecycle acceptance. Source: https://github.com/valkey-io/valkey/releases/tag/9.1.3.
+- A preliminary technical notice inventory compared the notices inside the generated archives with their pinned source files. The archive includes PostgreSQL `COPYRIGHT`, ICU `LICENSE`, Valkey's complete two-license `COPYING`, and the dependency license/source notices recorded in the manifest. The pinned notices identify permissive PostgreSQL, Unicode-3.0, BSD-3-Clause, MIT, Boost-1.0, and CC0/BSD-2-Clause terms. Keep the full notice files; do not collapse the dual or alternative terms into a single SPDX label. This is a maintainer inventory, not legal advice or final counsel approval. Primary sources: https://www.postgresql.org/about/licence/, https://unicode.org/policies/licensing_policy.html, https://github.com/valkey-io/valkey/blob/9.1.2/COPYING.
 - The verifier inventories the exact expected package root and rejects files or additional roots beside it. Focused fixture suite: 12 tests passed. The wrapper test and `Scripts/test.sh --filter ProjectEnvironmentTests` passed in the canonical checkout.
 - The independently reviewed archive-root issue is fixed and covered by two negative fixtures. No files or binary outputs are committed by this work.
+
+## Valkey security update proposal — owner decision pending
+
+Recommended default: keep existing `valkey-9.1.2` package identities and data untouched, add `valkey-9.1.3` as a separately verified package, and make any instance upgrade an explicit, version-targeted operation. Do not replace package bytes in place or silently switch project bindings. This default is recorded pending owner confirmation; no resolution or installation behavior changes in this slice.
+
+Bounded acceptance for a future upgrade slice:
+
+- Verify the pinned 9.1.3 source digest, complete notices, arm64 package contents, relocation, and runtime smoke behavior before adding it to the package catalog.
+- Keep existing 9.1.2 instances startable and identifiable after 9.1.3 is added. Project declarations and manual claims remain bound to their exact recorded package.
+- Require explicit selection of a target instance and version. Preserve the source instance and its data until the target instance is healthy and caller-visible data checks pass.
+- Cover successful copy/restore, preflight refusal, interrupted upgrade, startup failure, health failure, and cleanup uncertainty. On failure, retain the old instance and all recovery material; never delete a data directory as rollback.
+- Verify process identity, endpoint ownership, project aliases, and shared-owner behavior through stop, upgrade, failure recovery, and subsequent `up/down`.
+- Keep legal review, authenticated source provenance, signing/notarization, macOS 14 execution, and PostgreSQL bit-for-bit repeatability as separate release gates.
+
+Status: pending owner decision on this default and on the user-facing confirmation required before starting the future update implementation. Package resolution and installation remain unchanged until that decision is confirmed.
 
 ## Evidence
 
