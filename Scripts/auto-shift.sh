@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run /shift one item per fresh Claude session until STOP, failure, or the round limit.
+# Run /shift one item per fresh Claude or Codex session until STOP, failure, or the round limit.
 # Usage: Scripts/auto-shift.sh [max_rounds] (default 5). Never pushes.
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -7,6 +7,11 @@ cd "$(dirname "$0")/.." || exit 1
 max=${1:-5}
 if ! [[ "$max" =~ ^[1-9][0-9]*$ ]]; then
   echo "usage: $0 [positive max_rounds]" >&2
+  exit 2
+fi
+engine=${SHIFT_ENGINE:-claude}
+if [ "$engine" != claude ] && [ "$engine" != codex ]; then
+  echo "SHIFT_ENGINE must be claude or codex" >&2
   exit 2
 fi
 logs=${VAELEN_SHIFT_LOGS:-$HOME/.cache/vaelen-shift}
@@ -47,22 +52,35 @@ prompt='/shift 1
 
 Finish your report with one last line, exactly `SHIFT: CONTINUE` if another queue item remains that needs no owner decision, otherwise `SHIFT: STOP <reason>`. Never push.'
 
+run_session() {
+  local log_path=$1 result_path=$2
+  if [ "$engine" = codex ]; then
+    printf '%s\n' "$prompt" | codex exec --cd "$PWD" --model gpt-6.1-luna \
+      --sandbox workspace-write --ask-for-approval never --output-last-message "$result_path" - \
+      >"$log_path" 2>&1
+  else
+    printf '%s\n' "$prompt" | claude -p --model sonnet --permission-mode acceptEdits \
+      --allowedTools "${allowed[@]}" >"$log_path" 2>&1
+    cp "$log_path" "$result_path"
+  fi
+}
+
 for round in $(seq 1 "$max"); do
   before=$(git rev-parse HEAD) || exit 1
   log="$logs/$(date +%Y%m%d-%H%M%S)-round$round.log"
   echo "round $round/$max (log: $log)"
   report working "Auto-shift round $round of $max"
-  printf '%s\n' "$prompt" | claude -p --model sonnet --permission-mode acceptEdits \
-    --allowedTools "${allowed[@]}" >"$log" 2>&1
+  result="$log.result"
+  run_session "$log" "$result"
   status=$?
-  tail -n 8 "$log"
-  if [ "$status" -ne 0 ]; then final="error:Claude exited $status in round $round"; exit 1; fi
-  if tail -n 3 "$log" | grep -q '^SHIFT: STOP'; then
-    final="done:$(grep '^SHIFT: STOP' "$log" | tail -n 1)"
+  if [ -f "$result" ]; then tail -n 8 "$result"; else tail -n 8 "$log"; fi
+  if [ "$status" -ne 0 ]; then final="error:$engine exited $status in round $round"; exit 1; fi
+  if tail -n 3 "$result" | grep -q '^SHIFT: STOP'; then
+    final="done:$(grep '^SHIFT: STOP' "$result" | tail -n 1)"
     exit 0
   fi
   if [ "$(git rev-parse HEAD)" = "$before" ]; then final="error:No new commit in round $round"; exit 1; fi
-  if ! tail -n 3 "$log" | grep -q '^SHIFT: CONTINUE'; then
+  if ! tail -n 3 "$result" | grep -q '^SHIFT: CONTINUE'; then
     final="done:Round $round did not say CONTINUE"
     exit 0
   fi
