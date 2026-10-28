@@ -1,0 +1,64 @@
+--- xcodebuild: WARNING: Using the first of multiple matching destinations:
+{ platform:macOS, arch:arm64, id:00008132-000C38E122D0401C, name:My Mac }
+{ platform:macOS, arch:x86_64, id:00008132-000C38E122D0401C, name:My Mac }
+{ platform:macOS, name:Any Mac }
+error: the following command failed with exit code 0 but produced no further output
+SwiftCompile normal arm64 /private/tmp/vaelen-service-backup-settings/Sources/VaelenCore/ProjectEnvironment.swift (in target 'VaelenCore' from project 'Vaelen' at path '/tmp/vaelen-service-backup-settings/Package.swift')
+/private/tmp/vaelen-service-backup-settings/Sources/VaelenCore/ProjectEnvironment.swift:930:17: warning: result of 'ProjectWebRequirement' initializer is unused [#NoUsage]
+ 928 |             secure = try c.decodeIfPresent(Bool.self, forKey: .secure)
+ 929 |             createRoute = try c.decodeIfPresent(Bool.self, forKey: .createRoute) ?? false
+ 930 |             try ProjectWebRequirement(host: host, documentRoot: documentRoot, secure: secure, createRoute: createRoute)
+     |                 `- warning: result of 'ProjectWebRequirement' initializer is unused [#NoUsage]
+ 931 |         }
+ 932 |     }
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+/private/tmp/vaelen-service-backup-settings/Sources/VaelenCore/PostgreSQLServiceModule.swift:137:13: warning: initialization of immutable value 'options' was never used; consider replacing with assignment to '_' or removing it [#NoUsage]
+135 |         try manager.createDirectory(at: paths.socket, withIntermediateDirectories: true)
+136 |         try manager.createDirectory(at: paths.runtime, withIntermediateDirectories: true)
+137 |         let options = "-h 127.0.0.1 -p \(port) -k \(paths.socket.path)"
+    |             `- warning: initialization of immutable value 'options' was never used; consider replacing with assignment to '_' or removing it [#NoUsage]
+138 |         try manager.createDirectory(at: paths.log.deletingLastPathComponent(), withIntermediateDirectories: true)
+139 |         if !manager.fileExists(atPath: paths.log.path) { manager.createFile(atPath: paths.log.path, contents: nil) }
+
+/private/tmp/vaelen-service-backup-settings/Sources/VaelenCore/PostgreSQLServiceModule.swift:176:13: warning: initialization of immutable value 'package' was never used; consider replacing with assignment to '_' or removing it [#NoUsage]
+174 |         guard let evidence = readEvidence(id) else { return }
+175 |         guard processMatches(evidence, record: record) else { throw PostgreSQLServiceError.processIdentityMismatch }
+176 |         let package = try validatedPackage()
+    |             `- warning: initialization of immutable value 'package' was never used; consider replacing with assignment to '_' or removing it [#NoUsage]
+177 |         guard kill(evidence.pid, SIGTERM) == 0 || errno == ESRCH else { throw PostgreSQLServiceError.processFailure("PostgreSQL graceful shutdown signal failed; process evidence and data were retained.") }
+178 |         let deadline = Date().addingTimeInterval(shutdownTimeout)
+
+/private/tmp/vaelen-service-backup-settings/Sources/VaelenCore/PostgreSQLServiceModule.swift:300:28: warning: 'init(cString:)' is deprecated: Use String(decoding: array, as: UTF8.self) instead, after truncating the null termination. [#DeprecatedDeclaration]
+298 |         var buffer = [CChar](repeating: 0, count: 4096)
+299 |         let count = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+300 |         return count > 0 ? String(cString: buffer) : nil
+    |                            `- warning: 'init(cString:)' is deprecated: Use String(decoding: array, as: UTF8.self) instead, after truncating the null termination. [#DeprecatedDeclaration]
+301 |     }
+302 |     private func processMatches(_ evidence: ProcessEvidence, record: ServiceInstanceRecord) -> Bool {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+/private/tmp/vaelen-service-backup-settings/Sources/VaelenCore/ValkeyServiceModule.swift:345:28: warning: 'init(cString:)' is deprecated: Use String(decoding: array, as: UTF8.self) instead, after truncating the null termination. [#DeprecatedDeclaration]
+343 |         var buffer = [CChar](repeating: 0, count: 4096)
+344 |         let count = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+345 |         return count > 0 ? String(cString: buffer) : nil
+    |                            `- warning: 'init(cString:)' is deprecated: Use String(decoding: array, as: UTF8.self) instead, after truncating the null termination. [#DeprecatedDeclaration]
+346 |     }
+347 |     private func processMatches(_ evidence: ProcessEvidence, record: ServiceInstanceRecord) -> Bool {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+error: the following command failed with exit code 0 but produced no further output
+SwiftCompile normal arm64 /tmp/vaelen-service-backup-settings/App/Vaelen/Vaelen/AppModel.swift (in target 'Vaelen' from project 'Vaelen' at path '/tmp/vaelen-service-backup-settings/App/Vaelen/Vaelen.xcodeproj')
+/tmp/vaelen-service-backup-settings/App/Vaelen/Vaelen/AppModel.swift:1621:37: warning: result of call to 'unpark(path:workingDirectory:)' is unused [#NoUsage]
+1619 |         do {
+1620 |             try await commandClient.connect()
+1621 |             try await commandClient.unpark(path: folder.path, workingDirectory: FileManager.default.homeDirectoryForCurrentUser.path)
+     |                                     `- warning: result of call to 'unpark(path:workingDirectory:)' is unused [#NoUsage]
+1622 |             try await reconcileProjectRelationships(using: commandClient)
+1623 |             await commandClient.disconnect()
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+note: Run script build phase 'Embed DNS Responder' will be run during every build because the option to run the script phase "Based on dependency analysis" is unchecked. (in target 'Vaelen' from project 'Vaelen' at path '/tmp/vaelen-service-backup-settings/App/Vaelen/Vaelen.xcodeproj')
+note: Run script build phase 'Embed Privileged Daemon' will be run during every build because the option to run the script phase "Based on dependency analysis" is unchecked. (in target 'Vaelen' from project 'Vaelen' at path '/tmp/vaelen-service-backup-settings/App/Vaelen/Vaelen.xcodeproj')
+note: Run script build phase 'Embed Vaelen Core' will be run during every build because the option to run the script phase "Based on dependency analysis" is unchecked. (in target 'Vaelen' from project 'Vaelen' at path '/tmp/vaelen-service-backup-settings/App/Vaelen/Vaelen.xcodeproj')

@@ -150,6 +150,13 @@ final class AppModel {
     private(set) var trustError: String?
     private(set) var serviceOperation: String?
     private(set) var serviceError: String?
+    private(set) var serviceDataBackupInventory: ServiceInstanceInventoryResult?
+    private(set) var serviceDataBackupInventoryError: String?
+    private(set) var serviceDataBackupInspection: ServiceDataBackupInspection?
+    private(set) var serviceDataBackupPreview: ServiceDataBackupResult?
+    private(set) var serviceDataBackupRecoveryPath: String?
+    private(set) var serviceDataBackupNotice: String?
+    private var serviceDataBackupReviewGeneration: UInt64 = 0
     private var serviceErrorService: String?
     private(set) var startupServiceIssues: [String: String] = [:]
     private(set) var isQuitting = false
@@ -216,7 +223,7 @@ final class AppModel {
             case "unavailable":
                 model.state = .unavailable
                 model.coreLaunchError = "Fixture: Core observations are unavailable."
-            case "partial", "empty", "installed", "all-installed", "install-failed", "remove-failed", "php-settings", "php-settings-no-default", "php-settings-error", "php-settings-invalid", "php-settings-saving", "php-update-review", "php-update-progress", "php-update-unknown-total", "php-update-success", "php-update-failed", "php-update-checking", "php-update-check-failed", "php-release-security", "php-release-coexist", "php-release-stale", "node-settings-selected", "node-settings-unpinned", "node-settings-unavailable", "project-adoption":
+            case "partial", "empty", "installed", "all-installed", "install-failed", "remove-failed", "php-settings", "php-settings-no-default", "php-settings-error", "php-settings-invalid", "php-settings-saving", "php-update-review", "php-update-progress", "php-update-unknown-total", "php-update-success", "php-update-failed", "php-update-checking", "php-update-check-failed", "php-release-security", "php-release-coexist", "php-release-stale", "node-settings-selected", "node-settings-unpinned", "node-settings-unavailable", "project-adoption", "service-backup":
                 model.settingsFixtureOperationFailure = mode == "install-failed" || mode == "remove-failed"
                 let mysqlState: MySQLState = mode == "node-settings-selected" ? .running : mode == "partial" ? .unhealthy : (mode == "installed" || mode == "all-installed" || mode == "remove-failed") ? .stopped : .notInstalled
                 let mysqlVersion = (mode == "node-settings-selected" || mode == "installed" || mode == "all-installed" || mode == "remove-failed") ? "8.4.11" : nil
@@ -336,6 +343,9 @@ final class AppModel {
                         selections: [ProjectNodeSelection(record: record, runtimeAvailable: mode != "node-settings-unavailable", detail: mode == "node-settings-unavailable" ? "The pinned Node package is missing." : nil)],
                         installedPackages: package.map { [$0] } ?? []
                     )
+                }
+                if mode == "service-backup" {
+                    model.serviceDataBackupInventory = Self.serviceDataBackupFixtureInventory()
                 }
                 let phpUpdateFixture = mode.hasPrefix("php-update")
                 let phpUpdateSuccess = mode == "php-update-success"
@@ -966,6 +976,168 @@ final class AppModel {
 
     func stopDNS() async {
         await performServiceCommand("Stopping DNS…", service: "dns") { client in _ = try await client.dnsRemove() }
+    }
+
+    private static func serviceDataBackupFixtureInventory() -> ServiceInstanceInventoryResult {
+        let projectID = ProjectID(rawValue: UUID(uuidString: "FC4F0F67-BB5C-4925-A3F5-A47BB40CFF92")!)
+        return ServiceInstanceInventoryResult(entries: [
+            ServiceInstanceInventoryEntryWire(instance: ServiceInstanceRecordWire(kind: .postgresql, name: try! ProjectInstanceName("fixture-pg"), packageIdentifier: "postgresql-18.6", endpoint: .postgresql(port: 15432), dataDirectory: "/fixture/vaelen/postgresql/fixture-pg/data"), owners: [.manual], assessedHealth: "stopped", eligibleForProjectBinding: true),
+            ServiceInstanceInventoryEntryWire(instance: ServiceInstanceRecordWire(kind: .valkey, name: try! ProjectInstanceName("fixture-cache"), packageIdentifier: "valkey-9.1.2", endpoint: .valkey(port: 16379), dataDirectory: "/fixture/vaelen/valkey/fixture-cache/data"), owners: [.manual], assessedHealth: "recovery-required", eligibleForProjectBinding: false),
+            ServiceInstanceInventoryEntryWire(instance: ServiceInstanceRecordWire(kind: .postgresql, name: try! ProjectInstanceName("project-owned"), packageIdentifier: "postgresql-18.6", endpoint: .postgresql(port: 15433), dataDirectory: "/fixture/vaelen/postgresql/project-owned/data"), owners: [.project(projectID: projectID, alias: try! ProjectBindingAlias("database"), version: "postgresql-18.6")], assessedHealth: "stopped", eligibleForProjectBinding: false),
+            ServiceInstanceInventoryEntryWire(instance: ServiceInstanceRecordWire(kind: .valkey, name: try! ProjectInstanceName("running-cache"), packageIdentifier: "valkey-9.1.2", endpoint: .valkey(port: 16380), dataDirectory: "/fixture/vaelen/valkey/running-cache/data"), owners: [.manual], assessedHealth: "healthy", eligibleForProjectBinding: true)
+        ])
+    }
+
+    func serviceDataBackupBlockReason(for entry: ServiceInstanceInventoryEntryWire) -> String? {
+        guard entry.instance.kind == .postgresql || entry.instance.kind == .valkey else { return "Choose a named PostgreSQL or Valkey instance." }
+        if entry.owners.contains(where: { if case .project = $0 { true } else { false } }) {
+            return "A project owns this instance. Release its project claims before backing it up or restoring it."
+        }
+        guard let health = entry.assessedHealth else { return "Core has not confirmed this instance's current state." }
+        if health == "stopped" { return nil }
+        if entry.instance.kind == .valkey && health == "recovery-required" { return nil }
+        return health == "healthy" ? "Stop the service before backing it up or restoring it." : "Core cannot verify that this service is stopped: \(health)."
+    }
+
+    func refreshServiceDataBackupInventory() async {
+        guard serviceOperation == nil else { return }
+        clearServiceDataBackupReview()
+        if isSettingsFixture {
+            serviceDataBackupInventory = Self.serviceDataBackupFixtureInventory()
+            serviceDataBackupInventoryError = nil
+            return
+        }
+        let commandClient = makeCoreClient()
+        do {
+            try await commandClient.connect()
+            let inventory = try await commandClient.serviceInstances()
+            await commandClient.disconnect()
+            serviceDataBackupInventory = inventory
+            serviceDataBackupInventoryError = nil
+        } catch {
+            await commandClient.disconnect()
+            serviceDataBackupInventoryError = error.localizedDescription
+        }
+    }
+
+    func clearServiceDataBackupReview() {
+        serviceDataBackupReviewGeneration &+= 1
+        serviceDataBackupInspection = nil
+        serviceDataBackupPreview = nil
+        serviceDataBackupRecoveryPath = nil
+        serviceDataBackupNotice = nil
+        serviceError = nil
+    }
+
+    func createServiceDataBackup(for entry: ServiceInstanceInventoryEntryWire, at path: String) async -> Bool {
+        clearServiceDataBackupReview()
+        let generation = serviceDataBackupReviewGeneration
+        if let reason = serviceDataBackupBlockReason(for: entry) { serviceError = reason; return false }
+        if isSettingsFixture {
+            serviceDataBackupInspection = Self.serviceDataBackupFixtureInspection(for: entry)
+            serviceDataBackupNotice = "Fixture simulation only. No backup files were written."
+            return true
+        }
+        let request = ServiceDataBackupRequest(backupAction: .create, kind: entry.instance.kind, name: entry.instance.name.value, path: path)
+        guard let result = await requestServiceDataBackup(request, operation: "Creating service data backup…", reviewGeneration: generation), serviceDataBackupReviewGeneration == generation, let backup = result.backup else { return false }
+        serviceDataBackupInspection = backup
+        serviceDataBackupNotice = "Backup created and verified."
+        return true
+    }
+
+    func verifyServiceDataBackup(at path: String, for entry: ServiceInstanceInventoryEntryWire) async {
+        clearServiceDataBackupReview()
+        let generation = serviceDataBackupReviewGeneration
+        if isSettingsFixture {
+            serviceDataBackupInspection = Self.serviceDataBackupFixtureInspection(for: entry)
+            serviceDataBackupNotice = "Fixture simulation only. Bundle verification is not connected to Core."
+            return
+        }
+        let request = ServiceDataBackupRequest(backupAction: .verify, path: path)
+        guard let result = await requestServiceDataBackup(request, operation: "Verifying service data backup…", reviewGeneration: generation), serviceDataBackupReviewGeneration == generation, let backup = result.backup else { return }
+        serviceDataBackupInspection = backup
+        guard backup.manifest.engine == entry.instance.kind.rawValue,
+              backup.manifest.instance == entry.instance.name.value,
+              backup.manifest.packageIdentifier == entry.instance.packageIdentifier else {
+            serviceError = "This verified bundle belongs to a different service instance or package."
+            return
+        }
+        serviceDataBackupNotice = "Bundle integrity and exact instance identity verified."
+    }
+
+    func previewServiceDataBackupRestore(at path: String, for entry: ServiceInstanceInventoryEntryWire) async {
+        clearServiceDataBackupReview()
+        let generation = serviceDataBackupReviewGeneration
+        if let reason = serviceDataBackupBlockReason(for: entry) { serviceError = reason; return }
+        if isSettingsFixture {
+            let inspection = Self.serviceDataBackupFixtureInspection(for: entry)
+            serviceDataBackupInspection = inspection
+            serviceDataBackupPreview = ServiceDataBackupResult(backupAction: .preview, backup: inspection, token: "fixture-one-use-token", expiresAt: Date().addingTimeInterval(300), recoveryPath: "\(entry.instance.dataDirectory)/data-recovery-fixture.bundle")
+            serviceDataBackupNotice = "Fixture simulation only. Restore was previewed without changing files."
+            return
+        }
+        let request = ServiceDataBackupRequest(backupAction: .preview, kind: entry.instance.kind, name: entry.instance.name.value, path: path)
+        guard let result = await requestServiceDataBackup(request, operation: "Previewing service data restore…", reviewGeneration: generation), serviceDataBackupReviewGeneration == generation else { return }
+        serviceDataBackupInspection = result.backup
+        serviceDataBackupPreview = result
+    }
+
+    func applyServiceDataBackupRestore(at path: String, for entry: ServiceInstanceInventoryEntryWire) async {
+        guard let token = serviceDataBackupPreview?.token else { serviceError = "Preview this restore again before applying it."; return }
+        if let reason = serviceDataBackupBlockReason(for: entry) { clearServiceDataBackupReview(); serviceError = reason; return }
+        let generation = serviceDataBackupReviewGeneration
+        if isSettingsFixture {
+            serviceDataBackupRecoveryPath = serviceDataBackupPreview?.recoveryPath
+            serviceDataBackupPreview = nil
+            serviceDataBackupNotice = "Fixture simulation only. No service data or recovery bundle was changed."
+            return
+        }
+        serviceDataBackupPreview = nil // Core previews are one-use; require a fresh preview after any failed apply.
+        let request = ServiceDataBackupRequest(backupAction: .apply, kind: entry.instance.kind, name: entry.instance.name.value, path: path, token: token)
+        guard let result = await requestServiceDataBackup(request, operation: "Restoring service data…", reviewGeneration: generation), serviceDataBackupReviewGeneration == generation else { return }
+        serviceDataBackupRecoveryPath = result.recoveryPath
+        serviceDataBackupPreview = nil
+        if let retainedRollbackPath = result.retainedRollbackPath {
+            serviceDataBackupNotice = "Restore completed, but old-data cleanup failed. Retained rollback data: \(retainedRollbackPath). The service remains stopped."
+        } else {
+            serviceDataBackupNotice = "Restore completed. The service remains stopped."
+        }
+    }
+
+    private func requestServiceDataBackup(_ request: ServiceDataBackupRequest, operation: String, reviewGeneration: UInt64) async -> ServiceDataBackupResult? {
+        guard beginServiceOperation(operation) else { return nil }
+        let commandClient = makeCoreClient()
+        do {
+            try await commandClient.connect()
+            let result = try await commandClient.serviceDataBackup(request)
+            if request.backupAction != .verify, let inventory = try? await commandClient.serviceInstances() {
+                serviceDataBackupInventory = inventory
+                serviceDataBackupInventoryError = nil
+            }
+            await commandClient.disconnect()
+            finishServiceOperation()
+            return result
+        } catch {
+            await commandClient.disconnect()
+            finishServiceOperation(error: serviceDataBackupReviewGeneration == reviewGeneration ? error.localizedDescription : nil)
+            return nil
+        }
+    }
+
+    private static func serviceDataBackupFixtureInspection(for entry: ServiceInstanceInventoryEntryWire) -> ServiceDataBackupInspection {
+        let manifest = ServiceDataBackupManifest(
+            engine: entry.instance.kind.rawValue,
+            instance: entry.instance.name.value,
+            packageIdentifier: entry.instance.packageIdentifier,
+            createdAt: Date(),
+            dataDirectoryPermissions: 0o700,
+            files: [
+                ServiceDataBackupFile(path: entry.instance.kind == .postgresql ? "PG_VERSION" : "dump.rdb", bytes: 6_144, sha256: String(repeating: "a", count: 64), permissions: 0o600),
+                ServiceDataBackupFile(path: "fixture-data.bin", bytes: 12_288, sha256: String(repeating: "b", count: 64), permissions: 0o600)
+            ],
+            directories: []
+        )
+        return ServiceDataBackupInspection(manifest: manifest, bundleSHA256: String(repeating: "c", count: 64), dataTreeSHA256: String(repeating: "d", count: 64))
     }
 
     func installMySQL() async {

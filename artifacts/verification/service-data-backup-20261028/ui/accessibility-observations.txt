@@ -1,0 +1,22 @@
+Vaelen Settings · Debug fixture service-backup · page services
+CUA screenshots were captured in the verification conversation at each listed state; all actions were performed through native CUA.
+
+Before: Settings / Services / Available tab, marker `UI fixture · service-backup`.
+After opening Installed > Service Data: four entries; selected PostgreSQL fixture-pg. Exact instance showed engine PostgreSQL, instance fixture-pg, package postgresql-18.6, observed stopped, owner manual, path /fixture/vaelen/postgresql/fixture-pg/data. Fixture banner stated actions are simulated and write no files.
+
+Backup folder: selected task-owned folder /private/tmp/vaelen-service-backup-settings/artifacts/verification/service-data-backup-20261028. UI displayed a generated .bundle path.
+Create: simulated backup; UI showed manifest identity PostgreSQL / fixture-pg / postgresql-18.6, two files, 18,432 bytes, SHA-256 and simulation-only notice.
+Verify: simulation-only notice stated bundle verification is not connected to Core.
+Preview: UI stated all data-directory contents are replaced, 2 files / 18,432 bytes, a verified recovery bundle is created, and instance remains stopped. Recovery path: /fixture/vaelen/postgresql/fixture-pg/data/data-recovery-fixture.bundle.
+Confirmation: Replace this service's data? Alert named exact PostgreSQL instance fixture-pg, package postgresql-18.6, selected bundle path, recovery path, service-stopped state, and destructive Replace Data button.
+Apply: clicked Replace Data in fixture. UI showed Restore completed · service remains stopped, recovery bundle path, and no-service-data-or-recovery-bundle-changed simulation notice.
+
+Project-owned target: selector showed PostgreSQL project-owned; screenshot showed exact instance project-owned, package postgresql-18.6, project owner claim, project data path, ownership warning, and disabled backup-folder/create controls.
+Running target: selector showed Valkey running-cache; screenshot showed exact instance running-cache, package valkey-9.1.2, observed healthy, manual owner, data path, running-state warning, and disabled backup/create controls.
+
+Filesystem check: the selected fixture destination contained only pre-existing verification logs; no .bundle directory or fixture data was written.
+Boundary: presentation and in-memory fixture state only; no Core request, actual backup verification, or restore occurred.
+
+The complete UI journey above was captured on the first successful fixture build. Later code hardening scoped async results to the selected-instance generation, disabled the picker during in-flight requests, surfaced Core's retained rollback path warning, and made create return a success flag for the view. The latest source build passed and doctor-fixture.sh confirmed the exact service-backup fixture identity. Final CUA re-observation failed because the native pipe reported `Sky Computer Use native pipe startup failed`; see final-recheck.txt. No production or installed Vaelen instance was launched.
+
+After that journey, refresh now invalidates prior inspection and one-use preview state, a vanished selected instance falls back to the first available instance, and create selects its bundle path only on success for the still-selected target. The final source build and doctor check passed; CUA could not re-open the final build because its native pipe failed (see final-recheck.txt).

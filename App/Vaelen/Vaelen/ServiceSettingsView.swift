@@ -97,10 +97,10 @@ private struct LocalProxyHealthPresentation {
 }
 
 private enum ManagedSettingsService: String, CaseIterable, Identifiable, Hashable {
-    case mysql = "MySQL", mailpit = "Mailpit", caddy = "Caddy", dns = ".test Domains", https = "Local HTTPS", ports = "Standard Ports"
+    case mysql = "MySQL", mailpit = "Mailpit", caddy = "Caddy", dns = ".test Domains", https = "Local HTTPS", ports = "Standard Ports", serviceData = "Service Data"
     var id: String { rawValue }
     var symbol: String {
-        switch self { case .mysql: "cylinder.split.1x2.fill"; case .mailpit: "envelope.fill"; case .caddy: "globe"; case .dns: "network"; case .https: "lock.shield"; case .ports: "cable.connector" }
+        switch self { case .mysql: "cylinder.split.1x2.fill"; case .mailpit: "envelope.fill"; case .caddy: "globe"; case .dns: "network"; case .https: "lock.shield"; case .ports: "cable.connector"; case .serviceData: "externaldrive.badge.timemachine" }
     }
 }
 
@@ -113,6 +113,9 @@ struct ServicesSettingsView: View {
     @State private var confirmation: ServiceConfirmation?
     @State private var trustDetails: TLSTrustManagementDetails?
     @State private var showingTrustDetails = false
+    @State private var selectedBackupInstanceID: String?
+    @State private var backupDestinationFolder: URL?
+    @State private var restoreBundleURL: URL?
 
     private var observation: (CoreStatusResponse, PHPVersionsResult?, RouterStatus?, DNSStatus?, TLSStatus?, StandardPortsStatus?, MySQLStatus?, MailpitStatus?)? {
         if case .running(let status, _, let php, let routing, let dns, let tls, let ports, let mysql, let mailpit) = model.state {
@@ -150,7 +153,7 @@ struct ServicesSettingsView: View {
                 }
                 .controlSize(.small)
                 .accessibilityLabel("View managed service logs")
-                Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
+                Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh(); if selected == .serviceData { await model.refreshServiceDataBackupInventory() } } }
                     .buttonStyle(.borderless).help("Refresh service state")
             }.padding(.horizontal, 22).padding(.top, 44).padding(.bottom, 16)
             Divider()
@@ -183,7 +186,11 @@ struct ServicesSettingsView: View {
         .sheet(isPresented: $showingTrustDetails) {
             if let details = trustDetails { LocalTrustDetailsSheet(details: details) }
         }
-        .onAppear { reconcileSelectionAfterInventoryChange() }
+        .onAppear { reconcileSelectionAfterInventoryChange(); if selected == .serviceData { Task { await model.refreshServiceDataBackupInventory() } } }
+        .onChange(of: selected) { _, item in
+            if item == .serviceData { Task { await model.refreshServiceDataBackupInventory() } }
+            else { model.clearServiceDataBackupReview(); restoreBundleURL = nil; backupDestinationFolder = nil }
+        }
         .onChange(of: available) { _, _ in
             if preserveSelectionOnTabChange { preserveSelectionOnTabChange = false; return }
             if let decision = SettingsInventorySelection.manualTabChange(
@@ -231,6 +238,8 @@ struct ServicesSettingsView: View {
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 14).padding(.bottom, 5)
                     ForEach(builtInCapabilities, id: \.id) { serviceRow($0) }
+                    sectionHeading("DATA MANAGEMENT")
+                    serviceRow(.serviceData)
                 }
             }.padding(.bottom, 12)
         }
@@ -329,6 +338,11 @@ struct ServicesSettingsView: View {
     }
 
     private func rowSummary(_ service: ManagedSettingsService) -> String {
+        if service == .serviceData {
+            if let error = model.serviceDataBackupInventoryError { return "Inventory unavailable · \(error)" }
+            let count = model.serviceDataBackupInventory?.entries.filter { $0.instance.kind == .postgresql || $0.instance.kind == .valkey }.count ?? 0
+            return count == 0 ? "Back up or restore named databases and caches" : "\(count) named PostgreSQL and Valkey instances"
+        }
         if service == .mysql || service == .mailpit {
             switch packageState(service) {
             case .pending: return "Checking package state…"
@@ -348,6 +362,7 @@ struct ServicesSettingsView: View {
         case .dns: guard let s = o.3 else { return readPending("DNS") }; return "Capability · \(dnsPresentation(s).title)"
         case .https: guard let s = o.4 else { return readPending("TLS") }; return "Capability · \(TLSTrustControlPresentation(s).title)"
         case .ports: guard let s = o.5 else { return readPending("standard-ports") }; return "Capability · \(portsPresentation(s).title)"
+        case .serviceData: return "Back up or restore a stopped named service instance"
         }
     }
     private var isConnecting: Bool { ifConnecting(model.state) }
@@ -357,12 +372,13 @@ struct ServicesSettingsView: View {
         switch service {
         case .dns: return o.3.flatMap { dnsPresentation($0).detail }
         case .ports: return o.5.flatMap { portsPresentation($0).detail }
+        case .serviceData: return "Verified bundles, explicit restore preview, and recovery copy"
         default: return nil
         }
     }
     private func ifConnecting(_ state: AppModel.State) -> Bool { if case .connecting = state { true } else { false } }
     private func readKey(_ service: ManagedSettingsService) -> String {
-        switch service { case .mysql: "MySQL"; case .mailpit: "Mailpit"; case .caddy: "routing"; case .dns: "DNS"; case .https: "TLS"; case .ports: "standard-ports" }
+        switch service { case .mysql: "MySQL"; case .mailpit: "Mailpit"; case .caddy: "routing"; case .dns: "DNS"; case .https: "TLS"; case .ports: "standard-ports"; case .serviceData: "service-data-backup" }
     }
     private func readPending(_ key: String) -> String { model.isServiceReadPending(key) || isConnecting ? "Checking status…" : "State unavailable" }
     private func mysqlSummary(_ s: MySQLStatus) -> String {
@@ -370,7 +386,9 @@ struct ServicesSettingsView: View {
     }
 
     @ViewBuilder private var installedDetail: some View {
-        if selectedPackageReadPending || ((selected == .mysql || selected == .mailpit) && packageState(selected) == .pending) {
+        if selected == .serviceData {
+            serviceDataBackupDetail
+        } else if selectedPackageReadPending || ((selected == .mysql || selected == .mailpit) && packageState(selected) == .pending) {
             inventoryDetail(title: selected.rawValue, pending: true)
         } else if (selected == .mysql || selected == .mailpit), packageState(selected) == .unknown {
             inventoryDetail(title: selected.rawValue, pending: false)
@@ -382,6 +400,7 @@ struct ServicesSettingsView: View {
             case .dns: if let s = o.3 { dnsDetail(s) } else { unavailableDetail("DNS") }
             case .https: if let s = o.4 { tlsDetail(s) } else { unavailableDetail("Local HTTPS") }
             case .ports: if let s = o.5 { portsDetail(s) } else { unavailableDetail("Standard Ports") }
+            case .serviceData: Text("Choose Service Data from Installed to manage a named-instance backup.")
             }
         } else {
             let pending = isConnecting || model.isServiceReadPending(readKey(selected))
@@ -397,7 +416,9 @@ struct ServicesSettingsView: View {
     }
 
     @ViewBuilder private var availableDetail: some View {
-        if selectedPackageReadPending {
+        if selected == .serviceData {
+            Text("Service data backup and recovery are available from the Installed tab.").font(.subheadline).foregroundStyle(.secondary)
+        } else if selectedPackageReadPending {
             inventoryDetail(title: selected.rawValue, pending: true)
         } else if !listServices.contains(selected) {
             if packageInventoryPending {
@@ -433,6 +454,185 @@ struct ServicesSettingsView: View {
             Text("Only the package is installed. Starting the service is a separate action; existing project data is preserved.").font(.caption).foregroundStyle(.secondary)
         }
     }
+
+    private var backupEntries: [ServiceInstanceInventoryEntryWire] {
+        (model.serviceDataBackupInventory?.entries ?? []).filter { $0.instance.kind == .postgresql || $0.instance.kind == .valkey }
+    }
+    private var selectedBackupEntry: ServiceInstanceInventoryEntryWire? {
+        guard let id = selectedBackupInstanceID else { return backupEntries.first }
+        return backupEntries.first { $0.identity == id } ?? backupEntries.first
+    }
+    private var backupInstanceSelection: Binding<String> {
+        Binding(get: { selectedBackupEntry?.identity ?? "" }, set: { value in
+            selectedBackupInstanceID = value
+            restoreBundleURL = nil
+            backupDestinationFolder = nil
+            model.clearServiceDataBackupReview()
+        })
+    }
+    private var serviceDataBackupDetail: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            serviceHeader(.serviceData, state: "Manual · Core verified")
+            Text("Create integrity-checked backups or restore an exact named PostgreSQL or Valkey instance. Core requires the service to be stopped and unclaimed by projects. A restore keeps a verified recovery bundle and leaves the service stopped.")
+                .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if model.isSettingsFixture {
+                Label("UI fixture · actions are simulated and write no files", systemImage: "testtube.2")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            if let error = model.serviceDataBackupInventoryError {
+                attention("Service instance inventory could not be confirmed: \(error)")
+            } else if model.serviceDataBackupInventory == nil {
+                ProgressView("Loading named service instances…").controlSize(.small)
+            } else if backupEntries.isEmpty {
+                Text("Core has no registered named PostgreSQL or Valkey instances.").font(.subheadline).foregroundStyle(.secondary)
+            } else if let entry = selectedBackupEntry {
+                Picker("Service instance", selection: backupInstanceSelection) {
+                    ForEach(backupEntries, id: \.identity) { item in
+                        Text("\(item.instance.kind == .postgresql ? "PostgreSQL" : "Valkey") · \(item.instance.name.value)").tag(item.identity)
+                    }
+                }.pickerStyle(.menu).disabled(model.serviceOperation != nil)
+                SettingsInsetCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Exact instance").font(.headline)
+                        detailRows([
+                            ("Engine", entry.instance.kind.rawValue.capitalized),
+                            ("Instance", entry.instance.name.value),
+                            ("Package", entry.instance.packageIdentifier),
+                            ("Observed", entry.assessedHealth ?? "Unavailable"),
+                            ("Owners", backupOwnerSummary(entry.owners)),
+                            ("Data directory", entry.instance.dataDirectory)
+                        ])
+                    }
+                }
+                if let reason = model.serviceDataBackupBlockReason(for: entry) {
+                    attention(reason)
+                } else if entry.assessedHealth == "recovery-required" {
+                    Label("Valkey needs recovery. You may preserve this data or restore a verified matching bundle; Vaelen will not start it automatically.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Button("Choose Backup Folder…", systemImage: "folder") { chooseBackupDestination() }
+                        .disabled(model.serviceOperation != nil || model.serviceDataBackupBlockReason(for: entry) != nil)
+                    Button("Create Backup", systemImage: "externaldrive.badge.plus") { createBackup(for: entry) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.serviceOperation != nil || model.serviceDataBackupBlockReason(for: entry) != nil || backupDestinationFolder == nil)
+                }
+                if let backupDestinationFolder {
+                    Text("New bundle: \(proposedBackupPath(for: entry, in: backupDestinationFolder))")
+                        .font(.caption2.monospaced()).foregroundStyle(.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+                Divider().padding(.vertical, 4)
+                HStack {
+                    Button("Choose Backup Bundle…", systemImage: "folder.badge.questionmark") { chooseRestoreBundle() }
+                        .disabled(model.serviceOperation != nil)
+                    if let restoreBundleURL {
+                        Button("Verify Bundle", systemImage: "checkmark.shield") { Task { await model.verifyServiceDataBackup(at: restoreBundleURL.path, for: entry) } }
+                            .disabled(model.serviceOperation != nil)
+                    }
+                }
+                if let restoreBundleURL {
+                    Text("Selected bundle: \(restoreBundleURL.path)").font(.caption2.monospaced()).foregroundStyle(.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+                if let inspection = model.serviceDataBackupInspection {
+                    backupInspectionCard(inspection, target: entry)
+                    if let restoreBundleURL {
+                        Button("Preview Restore…", systemImage: "arrow.uturn.backward.circle") {
+                            Task { await model.previewServiceDataBackupRestore(at: restoreBundleURL.path, for: entry) }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(model.serviceOperation != nil || model.serviceDataBackupBlockReason(for: entry) != nil || !inspectionMatches(inspection, entry: entry))
+                    }
+                }
+                if let preview = model.serviceDataBackupPreview, let inspection = preview.backup {
+                    SettingsInsetCard {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label("Restore preview", systemImage: "eye").font(.headline)
+                            Text("This replaces all contents of the selected data directory with the verified bundle (\(inspection.manifest.files.count) files, \(backupByteCount(inspection.manifest.files)) bytes). Core first creates a verified recovery bundle of the current data. The instance remains stopped.")
+                                .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                            detailRows([("Target", "\(entry.instance.kind.rawValue) · \(entry.instance.name.value)"), ("Package", entry.instance.packageIdentifier), ("Recovery bundle", preview.recoveryPath ?? "Unavailable"), ("Preview expires", preview.expiresAt.map { DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .short) } ?? "Unavailable")])
+                            Button("Apply Restore…", systemImage: "arrow.uturn.backward", role: .destructive) {
+                                confirmation = .restoreServiceData(entry: entry, path: restoreBundleURL?.path ?? "", recoveryPath: preview.recoveryPath ?? "Unavailable")
+                            }
+                            .settingsDestructiveTint()
+                            .disabled(model.serviceOperation != nil || model.serviceDataBackupBlockReason(for: entry) != nil || preview.token == nil)
+                        }
+                    }
+                }
+                if let path = model.serviceDataBackupRecoveryPath {
+                    SettingsInsetCard {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Restore completed · service remains stopped", systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(.green)
+                            Text("Recovery bundle: \(path)").font(.caption2.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                if let notice = model.serviceDataBackupNotice {
+                    if notice.hasPrefix("Restore completed, but old-data cleanup failed.") {
+                        attention(notice)
+                    } else {
+                        Label(notice, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+
+    private func chooseBackupDestination() {
+        guard let path = chooseDirectory(title: "Choose Backup Folder", prompt: "Choose Folder") else { return }
+        backupDestinationFolder = URL(fileURLWithPath: path, isDirectory: true)
+    }
+    private func chooseRestoreBundle() {
+        guard let path = chooseDirectory(title: "Choose Service Backup Bundle", prompt: "Choose Bundle") else { return }
+        restoreBundleURL = URL(fileURLWithPath: path, isDirectory: true)
+        model.clearServiceDataBackupReview()
+    }
+    private func proposedBackupPath(for entry: ServiceInstanceInventoryEntryWire, in folder: URL) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let name = "vaelen-\(entry.instance.kind.rawValue)-\(entry.instance.name.value)-\(formatter.string(from: Date()))"
+        return folder.appendingPathComponent(name, isDirectory: true).appendingPathExtension("bundle").path
+    }
+    private func createBackup(for entry: ServiceInstanceInventoryEntryWire) {
+        guard let backupDestinationFolder else { return }
+        let path = proposedBackupPath(for: entry, in: backupDestinationFolder)
+        Task {
+            let created = await model.createServiceDataBackup(for: entry, at: path)
+            if created, selectedBackupEntry?.identity == entry.identity {
+                restoreBundleURL = URL(fileURLWithPath: path, isDirectory: true)
+            }
+        }
+    }
+    private func backupOwnerSummary(_ owners: [ServiceInstanceClaimWire]) -> String {
+        let summary = owners.map { owner in
+            switch owner {
+            case .manual: return "manual"
+            case .project(let projectID, let alias, _): return "project \(projectID.description) · \(alias.value)"
+            }
+        }.joined(separator: ", ")
+        return summary.isEmpty ? "No registered owner" : summary
+    }
+    private func inspectionMatches(_ inspection: ServiceDataBackupInspection, entry: ServiceInstanceInventoryEntryWire) -> Bool {
+        inspection.manifest.engine == entry.instance.kind.rawValue && inspection.manifest.instance == entry.instance.name.value && inspection.manifest.packageIdentifier == entry.instance.packageIdentifier
+    }
+    private func backupInspectionCard(_ inspection: ServiceDataBackupInspection, target: ServiceInstanceInventoryEntryWire) -> some View {
+        SettingsInsetCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(inspectionMatches(inspection, entry: target) ? "Verified backup bundle" : "Bundle identity mismatch", systemImage: inspectionMatches(inspection, entry: target) ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                    .font(.headline).foregroundStyle(inspectionMatches(inspection, entry: target) ? Color.green : Color.orange)
+                detailRows([
+                    ("Engine", inspection.manifest.engine),
+                    ("Instance", inspection.manifest.instance),
+                    ("Package", inspection.manifest.packageIdentifier),
+                    ("Created", DateFormatter.localizedString(from: inspection.manifest.createdAt, dateStyle: .medium, timeStyle: .short)),
+                    ("Files", "\(inspection.manifest.files.count) files · \(backupByteCount(inspection.manifest.files)) bytes"),
+                    ("Bundle SHA-256", inspection.bundleSHA256)
+                ])
+            }
+        }
+    }
+    private func backupByteCount(_ files: [ServiceDataBackupFile]) -> UInt64 { files.reduce(0) { $0 + $1.bytes } }
 
     private func inventoryDetail(title: String, pending: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -614,6 +814,7 @@ struct ServicesSettingsView: View {
         case .dns: "Owned responder · local .test domains"
         case .https: "Vaelen local certificate authority"
         case .ports: "Public local HTTP/HTTPS endpoints"
+        case .serviceData: "Named service data backup and recovery"
         }
     }
     private func serviceStateLabel(_ state: String) -> String {
@@ -684,6 +885,10 @@ struct ServicesSettingsView: View {
         case "tls-remove": Task { await model.removeLocalCATrust() }
         case "dns-enable", "dns-retry": Task { await model.startDNS() }
         case "ports-enable", "ports-retry": Task { await model.installStandardPorts() }
+        case "service-data-backup-restore":
+            if let entry = action.backupEntry, let path = action.backupPath {
+                Task { await model.applyServiceDataBackupRestore(at: path, for: entry) }
+            }
         default: break
         }
     }
@@ -695,7 +900,20 @@ private struct ServiceConfirmation: Identifiable {
     let button: String
     let message: String
     var version: String?
+    var backupEntry: ServiceInstanceInventoryEntryWire?
+    var backupPath: String?
     var destructive = false
+    static func restoreServiceData(entry: ServiceInstanceInventoryEntryWire, path: String, recoveryPath: String) -> Self {
+        Self(
+            id: "service-data-backup-restore",
+            title: "Replace this service's data?",
+            button: "Replace Data",
+            message: "This replaces every item in the data directory for \(entry.instance.kind.rawValue) instance ‘\(entry.instance.name.value)’ (package \(entry.instance.packageIdentifier)) with the verified bundle at \(path). Vaelen first creates and verifies a recovery bundle at \(recoveryPath). The service remains stopped. This cannot be undone from this confirmation.",
+            backupEntry: entry,
+            backupPath: path,
+            destructive: true
+        )
+    }
     static func removeMySQL(_ version: String) -> Self { Self(id: "mysql-remove", title: "Remove MySQL package?", button: "Remove Package", message: "Vaelen will disable MySQL’s saved start intent, stop it safely if running, then remove only the verified Vaelen MySQL package. Your databases, configuration, and credentials are preserved.", version: version, destructive: true) }
     static func removeMailpit(_ version: String) -> Self { Self(id: "mailpit-remove", title: "Remove Mailpit package?", button: "Remove Package", message: "Vaelen will disable Mailpit’s saved start intent, stop it safely if running, then remove only the verified Vaelen Mailpit package. Your local inbox database and logs are preserved.", version: version, destructive: true) }
     static let stopMySQL = Self(id: "mysql-stop", title: "Stop MySQL?", button: "Stop MySQL", message: "Projects depending on MySQL may lose their local database connection.", destructive: true)

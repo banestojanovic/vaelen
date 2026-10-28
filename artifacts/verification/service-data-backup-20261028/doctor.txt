@@ -1,0 +1,2 @@
+Process identity OK: pid=51141 bundle=dev.vaelen.app fixture=service-backup page=services
+Check CUA accessibility state for Settings and UI fixture · service-backup before driving.

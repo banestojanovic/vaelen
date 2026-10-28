@@ -1,0 +1,6 @@
+pid=51141
+run_root=/private/tmp/vaelen-app-verify.W4D5ti
+app=/private/tmp/vaelen-app-verify.W4D5ti/DerivedData/Build/Products/Debug/Vaelen.app
+bundle_id=dev.vaelen.app
+fixture=service-backup
+page=services

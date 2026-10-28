@@ -1,0 +1,1 @@
+Full suite: Scripts/test.sh exited 1. Failures repeat the known PHP provider cache/catalog issues in PHPSettingsWorkflowTests, PHPProviderDiscoveryTests, and PHPProviderInstallUpdateTests. No service-data-backup-specific failure was reported. Retained test diagnostics are in .audit/test-failures/swift-test.8UoSat.

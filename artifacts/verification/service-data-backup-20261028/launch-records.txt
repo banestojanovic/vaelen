@@ -1,0 +1,6 @@
+All runs used the isolated Debug fixture `service-backup` on page `services`; each process was cleaned up with cleanup-fixture.sh after identity validation.
+
+PID 35372 used /private/tmp/vaelen-app-verify.8afIHz/DerivedData/Build/Products/Debug/Vaelen.app. doctor-fixture.sh passed. Full native CUA simulated journey captured in the conversation, including backup create, verify, restore preview, explicit apply, project-owned and running-target guards.
+PID 36854 used /private/tmp/vaelen-app-verify.Bp81d5/DerivedData/Build/Products/Debug/Vaelen.app. doctor-fixture.sh passed. Native CUA pipe startup failed during the recheck.
+PID 50048 used /private/tmp/vaelen-app-verify.GNPnwi/DerivedData/Build/Products/Debug/Vaelen.app, built from the final source. doctor-fixture.sh passed. Native CUA pipe startup failed during the recheck. Cleanup confirmed process exit and removed task-owned DerivedData.
+PID 51141 used /private/tmp/vaelen-app-verify.W4D5ti/DerivedData/Build/Products/Debug/Vaelen.app, built from the final source after review-refresh invalidation and missing-selection fallback. doctor-fixture.sh passed. Final CUA re-observation failed with the same native pipe startup error. Cleanup confirmed process exit and removed task-owned DerivedData.
