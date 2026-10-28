@@ -16,6 +16,8 @@ if [ "$engine" != claude ] && [ "$engine" != codex ]; then
 fi
 logs=${VAELEN_SHIFT_LOGS:-$HOME/.cache/vaelen-shift}
 mkdir -p "$logs" || exit 1
+git_dir=$(git rev-parse --path-format=absolute --git-dir) || exit 1
+git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
 final="error:Auto-shift ended unexpectedly"
 
 # Update the nearest Rex terminal when this script runs as a background task.
@@ -56,7 +58,8 @@ run_session() {
   local log_path=$1 result_path=$2
   if [ "$engine" = codex ]; then
     printf '%s\n' "$prompt" | codex exec --cd "$PWD" --model gpt-6-luna \
-      --approve-for-me --output-last-message "$result_path" - \
+      --approve-for-me --add-dir "$git_dir" --add-dir "$git_common_dir" \
+      --output-last-message "$result_path" - \
       >"$log_path" 2>&1
   else
     printf '%s\n' "$prompt" | claude -p --model sonnet --permission-mode acceptEdits \

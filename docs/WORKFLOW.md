@@ -41,7 +41,7 @@ Claude's context guard is configured in `.claude/settings.json`; it warns at 150
 
 ## Unattended shifts
 
-`/auto-shift [rounds]` in Claude Code starts fresh Claude `-p` sessions. `$auto-shift` in Codex starts fresh `codex exec` sessions with `gpt-6-luna` and the workspace-write sandbox supplied by `--approve-for-me`. Both run one `/shift 1` per session (default 5), report progress to the nearest Rex terminal when available, and stop on STOP, failure, no new commit, a report without CONTINUE, or the round limit. They never push. Logs go to `~/.cache/vaelen-shift`. Do not run unattended shifts while another writer is editing this checkout.
+`/auto-shift [rounds]` in Claude Code starts fresh Claude `-p` sessions. `$auto-shift` in Codex starts fresh `codex exec` sessions with `gpt-6-luna` and the workspace-write sandbox supplied by `--approve-for-me`. Codex also gets writable access to this checkout's Git metadata so the workflow can make local commits. Both run one `/shift 1` per session (default 5), report progress to the nearest Rex terminal when available, and stop on STOP, failure, no new commit, a report without CONTINUE, or the round limit. They never push. Logs go to `~/.cache/vaelen-shift`. Do not run unattended shifts while another writer is editing this checkout.
 
 ## Handoff block
 
