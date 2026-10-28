@@ -5,7 +5,7 @@ Read the Current block, then `AGENTS.md`, `docs/NEXT-PLAN.md`, and the relevant 
 ## Current
 
 Updated 2026-10-28 by Codex.
-Done: Auto-shift now starts a fresh session from the invoking client: Claude Code uses `claude -p`; Codex uses `codex exec` with `gpt-6.1-luna` and workspace-write. Yuva has the same routing.
+Done: Auto-shift now starts a fresh session from the invoking client: Claude Code uses `claude -p`; Codex uses `codex exec` with `gpt-6-luna` and the workspace-write sandbox supplied by `--approve-for-me`. Yuva has the same routing.
 Checked: `bash -n` and mocked Claude/Codex launcher smoke checks passed in both repositories; `git diff --check` passed. Codex launcher uses the supported `--approve-for-me` with workspace-write for unattended approval routing. No product tests apply to these workflow changes.
 Unverified: No real unattended queue round has completed yet.
 Next: Invoke `$auto-shift` in Codex or `/auto-shift` in Claude Code to continue the current queue item. The requested `Vaelen-dev-harness` removal remains blocked by automatic review.
