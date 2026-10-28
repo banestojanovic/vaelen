@@ -46,6 +46,97 @@ final class PostgreSQLServiceLifecycleTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: marker), Data("preserve".utf8))
     }
 
+    func testStartRefusesMissingDataDirectoryWithoutCreatingRuntimeFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-pg-missing-data-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let repository = ServiceInstanceRepository(store: try SQLiteStateStore(databaseURL: layout.databaseURL))
+        let id = ServiceInstanceID(kind: .postgresql, name: try ProjectInstanceName("missing-data"))
+        let dataDirectory = layout.postgresqlInstancesDirectoryURL.appendingPathComponent(id.name.value, isDirectory: true).appendingPathComponent("data", isDirectory: true)
+        let record = try ServiceInstanceRecord(id: id, packageIdentifier: PostgreSQLServiceModule.packageIdentifier, endpoint: .postgresql(port: try PostgreSQLServiceModule.availableLoopbackPort()), dataDirectory: dataDirectory.path)
+        try repository.saveManuallyClaimedInstance(record)
+        let module = PostgreSQLServiceModule(layout: layout, repository: repository)
+
+        XCTAssertEqual(try module.status(id: id).health, "data-directory-invalid")
+        XCTAssertThrowsError(try module.start(id: id)) { error in
+            XCTAssertEqual(error as? PostgreSQLServiceError, .invalidDataDirectory)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.dataDirectory))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: layout.rootURL.appendingPathComponent("runtime/postgresql/missing-data").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: layout.logsDirectoryURL.appendingPathComponent("postgresql/missing-data.log").path))
+    }
+
+    func testStartRefusesMissingVersionWithoutChangingDataOrLaunchingRuntime() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-pg-missing-version-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let repository = ServiceInstanceRepository(store: try SQLiteStateStore(databaseURL: layout.databaseURL))
+        let id = ServiceInstanceID(kind: .postgresql, name: try ProjectInstanceName("missing-version"))
+        let dataDirectory = layout.postgresqlInstancesDirectoryURL.appendingPathComponent(id.name.value, isDirectory: true).appendingPathComponent("data", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        let marker = dataDirectory.appendingPathComponent("keep")
+        try Data("preserve".utf8).write(to: marker)
+        let record = try ServiceInstanceRecord(id: id, packageIdentifier: PostgreSQLServiceModule.packageIdentifier, endpoint: .postgresql(port: try PostgreSQLServiceModule.availableLoopbackPort()), dataDirectory: dataDirectory.path)
+        try repository.saveManuallyClaimedInstance(record)
+        let module = PostgreSQLServiceModule(layout: layout, repository: repository)
+        let before = try FileManager.default.contentsOfDirectory(atPath: dataDirectory.path).sorted()
+
+        XCTAssertEqual(try module.status(id: id).health, "data-directory-invalid")
+        XCTAssertThrowsError(try module.start(id: id)) { error in
+            XCTAssertEqual(error as? PostgreSQLServiceError, .invalidDataDirectory)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dataDirectory.path).sorted(), before)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: layout.rootURL.appendingPathComponent("runtime/postgresql/missing-version").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: layout.logsDirectoryURL.appendingPathComponent("postgresql/missing-version.log").path))
+    }
+
+    func testRemoveMissingDataDirectoryReleasesManualClaim() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-pg-remove-missing-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let repository = ServiceInstanceRepository(store: try SQLiteStateStore(databaseURL: layout.databaseURL))
+        let id = ServiceInstanceID(kind: .postgresql, name: try ProjectInstanceName("remove-invalid"))
+        let dataDirectory = layout.postgresqlInstancesDirectoryURL.appendingPathComponent(id.name.value, isDirectory: true).appendingPathComponent("data", isDirectory: true)
+        let record = try ServiceInstanceRecord(id: id, packageIdentifier: PostgreSQLServiceModule.packageIdentifier, endpoint: .postgresql(port: try PostgreSQLServiceModule.availableLoopbackPort()), dataDirectory: dataDirectory.path)
+        try repository.saveManuallyClaimedInstance(record)
+        let module = PostgreSQLServiceModule(layout: layout, repository: repository)
+
+        XCTAssertEqual(try module.status(id: id).health, "data-directory-invalid")
+        try module.remove(id: id)
+
+        XCTAssertNil(try repository.instance(id))
+        XCTAssertFalse(try repository.isManuallyClaimed(id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.dataDirectory))
+    }
+
+    func testRemoveInvalidDataDirectoryPreservesDataAndRefusesBusyPort() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-pg-remove-invalid-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let repository = ServiceInstanceRepository(store: try SQLiteStateStore(databaseURL: layout.databaseURL))
+        let id = ServiceInstanceID(kind: .postgresql, name: try ProjectInstanceName("remove-invalid-busy"))
+        let port = try PostgreSQLServiceModule.availableLoopbackPort()
+        let dataDirectory = layout.postgresqlInstancesDirectoryURL.appendingPathComponent(id.name.value, isDirectory: true).appendingPathComponent("data", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        let marker = dataDirectory.appendingPathComponent("keep")
+        try Data("preserve".utf8).write(to: marker)
+        let record = try ServiceInstanceRecord(id: id, packageIdentifier: PostgreSQLServiceModule.packageIdentifier, endpoint: .postgresql(port: port), dataDirectory: dataDirectory.path)
+        try repository.saveManuallyClaimedInstance(record)
+        let module = PostgreSQLServiceModule(layout: layout, repository: repository)
+        let listener = try LoopbackListener(port: port)
+        defer { listener.close() }
+
+        XCTAssertEqual(try module.status(id: id).health, "data-directory-invalid")
+        XCTAssertThrowsError(try module.remove(id: id))
+        XCTAssertEqual(try Data(contentsOf: marker), Data("preserve".utf8))
+        XCTAssertEqual(try repository.instance(id), record)
+        XCTAssertTrue(try repository.isManuallyClaimed(id))
+    }
+
     func testFailedManualClaimInsertRollsBackNewInstance() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -187,7 +278,7 @@ final class PostgreSQLServiceLifecycleTests: XCTestCase {
                     let stopped = try service.status(id: instance).health
                     let pidFile = instances.appendingPathComponent(name).appendingPathComponent("data/postmaster.pid")
                     let evidence = layout.rootURL.appendingPathComponent("runtime/postgresql/\(name)/process.json")
-                    guard (stopped == "stopped" || stopped == "not-created"),
+                    guard (stopped == "stopped" || stopped == "not-created" || stopped == "data-directory-invalid"),
                           !manager.fileExists(atPath: pidFile.path), !manager.fileExists(atPath: evidence.path) else {
                         throw NSError(domain: "PostgreSQL test fixture", code: 2, userInfo: [NSLocalizedDescriptionKey: "Shutdown could not be confirmed for \(name)"])
                     }

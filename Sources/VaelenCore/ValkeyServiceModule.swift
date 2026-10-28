@@ -7,6 +7,7 @@ public enum ValkeyServiceError: Error, Equatable, Sendable, LocalizedError {
     case missingInstance
     case existingInstanceMismatch
     case nonemptyDataDirectory
+    case invalidDataDirectory
     case portConflict(Int)
     case processIdentityMismatch
     case processFailure(String)
@@ -19,6 +20,7 @@ public enum ValkeyServiceError: Error, Equatable, Sendable, LocalizedError {
         case .missingInstance: "The named Valkey instance does not exist."
         case .existingInstanceMismatch: "The named Valkey instance already exists with different settings."
         case .nonemptyDataDirectory: "The Valkey data directory is not empty; existing files were preserved."
+        case .invalidDataDirectory: "The Valkey data directory is missing or unsafe; existing files were preserved."
         case .portConflict(let port): "Loopback port \(port) is already in use."
         case .processIdentityMismatch: "The Valkey process identity could not be verified; it was left untouched."
         case .processFailure(let reason): reason
@@ -95,11 +97,12 @@ public final class ValkeyServiceModule: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         guard let record = try repository.instance(id) else { return ValkeyServiceStatus(record: nil, health: "not-created", pid: nil, queryOutput: nil) }
         guard let evidence = readEvidence(id) else {
+            guard dataDirectoryIsReady(record, id: id) else { return ValkeyServiceStatus(record: record, health: "data-directory-invalid", pid: nil, queryOutput: nil) }
             return ValkeyServiceStatus(record: record, health: portIsFree(record.endpoint.portNumbers.first) ? "stopped" : "identity-unverified", pid: nil, queryOutput: nil)
         }
         guard processExists(evidence.pid) else {
             try? manager.removeItem(at: instancePaths(id).evidence)
-            return ValkeyServiceStatus(record: record, health: "stopped", pid: nil, queryOutput: nil)
+            return ValkeyServiceStatus(record: record, health: dataDirectoryIsReady(record, id: id) ? "stopped" : "data-directory-invalid", pid: nil, queryOutput: nil)
         }
         guard processMatches(evidence, record: record) else { return ValkeyServiceStatus(record: record, health: "identity-unverified", pid: evidence.pid, queryOutput: nil) }
         guard let package = try? validatedPackage(), package.appendingPathComponent("bin/valkey-cli").path == evidence.cliPath else {
@@ -126,6 +129,7 @@ public final class ValkeyServiceModule: @unchecked Sendable {
         guard let record = try repository.instance(id) else { throw ValkeyServiceError.missingInstance }
         if let status = try? self.status(id: id), status.health == "healthy" { return }
         if let evidence = readEvidence(id), processExists(evidence.pid) { throw ValkeyServiceError.processIdentityMismatch }
+        guard dataDirectoryIsReady(record, id: id) else { throw ValkeyServiceError.invalidDataDirectory }
         let package = try validatedPackage()
         let port = record.endpoint.portNumbers.first
         guard portIsFree(port) else { throw ValkeyServiceError.portConflict(port) }
@@ -195,7 +199,9 @@ public final class ValkeyServiceModule: @unchecked Sendable {
     public func remove(id: ServiceInstanceID) throws {
         lock.lock(); defer { lock.unlock() }
         guard let record = try repository.instance(id) else { throw ValkeyServiceError.missingInstance }
-        guard try status(id: id).health == "stopped", portIsFree(record.endpoint.portNumbers.first) else { throw ValkeyServiceError.runningOrClaimed }
+        let health = try status(id: id).health
+        guard (health == "stopped" || health == "data-directory-invalid"),
+              portIsFree(record.endpoint.portNumbers.first) else { throw ValkeyServiceError.runningOrClaimed }
         do { try repository.removeStoppedInstance(id) }
         catch { throw ValkeyServiceError.runningOrClaimed }
         _ = record
@@ -217,6 +223,13 @@ public final class ValkeyServiceModule: @unchecked Sendable {
         let root = layout.valkeyInstancesDirectoryURL.appendingPathComponent(id.name.value, isDirectory: true)
         let runtime = layout.rootURL.appendingPathComponent("runtime/valkey/\(id.name.value)", isDirectory: true)
         return Paths(root: root, data: root.appendingPathComponent("data", isDirectory: true), runtime: runtime, log: layout.logsDirectoryURL.appendingPathComponent("valkey/\(id.name.value).log"), evidence: runtime.appendingPathComponent("process.json"))
+    }
+    private func dataDirectoryIsReady(_ record: ServiceInstanceRecord, id: ServiceInstanceID) -> Bool {
+        let data = instancePaths(id).data
+        guard URL(fileURLWithPath: record.dataDirectory).standardizedFileURL.path == data.standardizedFileURL.path,
+              let values = try? data.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              values.isDirectory == true, values.isSymbolicLink != true else { return false }
+        return true
     }
     private func validatedPackage() throws -> URL {
         if isExecutable(packageSource.appendingPathComponent("bin/valkey-server")), isExecutable(packageSource.appendingPathComponent("bin/valkey-cli")) {

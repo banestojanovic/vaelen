@@ -150,6 +150,22 @@ final class ServiceInstanceCatalogTests: XCTestCase {
         XCTAssertTrue(starts.isEmpty)
     }
 
+    func testClaimedInstanceRecoveryDoesNotStartInvalidDataDirectory() throws {
+        let record = try instance("uninitialized", kind: .postgresql, endpoint: .postgresql(port: 5432), package: PostgreSQLServiceModule.packageIdentifier, directory: "/data/postgresql-uninitialized")
+        let binding = try recoveryBinding("db", kind: .postgresql, instance: record.id.name.value)
+        let entries = [ServiceInstanceInventoryEntry(record: record, claims: [.project(projectID: ProjectID(), binding: binding)])]
+        var starts = [ServiceInstanceID]()
+
+        let failures = ProjectServiceBindings.recoverClaimedInstances(
+            inventory: .init(entries: entries),
+            observe: { _ in (record, "data-directory-invalid") },
+            start: { starts.append($0) }
+        )
+
+        XCTAssertTrue(starts.isEmpty)
+        XCTAssertEqual(failures.map(\.serviceKey), ["project-service.postgresql.uninitialized"])
+    }
+
     func testClaimedInstanceRecoveryRejectsPackageAndRuntimeIdentityMismatchAndContinues() throws {
         let project = ProjectID()
         let packageMismatch = try instance("wrong-package", kind: .valkey, endpoint: .valkey(port: 6379), package: "other-package", directory: "/data/wrong")

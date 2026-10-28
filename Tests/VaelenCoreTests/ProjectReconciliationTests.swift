@@ -125,6 +125,7 @@ final class ProjectReconciliationTests: XCTestCase {
         XCTAssertEqual(plan(package: PostgreSQLServiceModule.packageIdentifier, health: "healthy", claimed: false).operations.first { $0.id == "service.database" }?.action, .associate)
         XCTAssertEqual(plan(package: "postgresql-17", health: "healthy", claimed: true).operations.first { $0.id == "service.database" }?.disposition, .blocked)
         XCTAssertEqual(plan(package: PostgreSQLServiceModule.packageIdentifier, health: "identity-unverified", claimed: true).operations.first { $0.id == "service.database" }?.disposition, .blocked)
+        XCTAssertEqual(plan(package: PostgreSQLServiceModule.packageIdentifier, health: "data-directory-invalid", claimed: true).operations.first { $0.id == "service.database" }?.disposition, .blocked)
     }
 
     func testVersionTwoValkeyBindingRequiresExactIdentityAndPreservesDispositionTable() throws {
@@ -146,6 +147,7 @@ final class ProjectReconciliationTests: XCTestCase {
         XCTAssertEqual(plan(version: nil, health: "healthy", claimed: true).operations.first { $0.id == "service.cache" }?.disposition, .blocked)
         XCTAssertEqual(plan(endpoint: ["valkey": "127.0.0.1:16379", "redis": "127.0.0.1:6379"], health: "healthy", claimed: true).operations.first { $0.id == "service.cache" }?.disposition, .blocked)
         XCTAssertEqual(plan(health: "identity-unverified", claimed: true).operations.first { $0.id == "service.cache" }?.disposition, .blocked)
+        XCTAssertEqual(plan(health: "data-directory-invalid", claimed: true).operations.first { $0.id == "service.cache" }?.disposition, .blocked)
         let wrongBinding = try ProjectServiceBinding(alias: binding.alias, kind: .valkey, instance: ProjectInstanceName("other-cache"), version: ValkeyServiceModule.packageIdentifier)
         XCTAssertEqual(plan(observationBinding: wrongBinding, health: "healthy", claimed: true).operations.first { $0.id == "service.cache" }?.disposition, .blocked)
         let wrongVersion = try ProjectServiceBinding(alias: binding.alias, kind: .valkey, instance: binding.instance, version: "valkey-9.1.1")

@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import XCTest
 @testable import VaelenCore
 
@@ -18,5 +19,142 @@ final class ValkeyServiceLifecycleTests: XCTestCase {
         XCTAssertNil(try repository.instance(id))
         XCTAssertFalse(try repository.isManuallyClaimed(id))
         XCTAssertFalse(FileManager.default.fileExists(atPath: layout.valkeyInstancesDirectoryURL.appendingPathComponent("cache").path))
+    }
+
+    func testMissingDataDirectoryIsBlockedAndStartDoesNotCreateRuntimeFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-valkey-missing-data-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let store = try SQLiteStateStore(databaseURL: layout.databaseURL)
+        let repository = ServiceInstanceRepository(store: store)
+        let id = ServiceInstanceID(kind: .valkey, name: try ProjectInstanceName("missing"))
+        let dataDirectory = layout.valkeyInstancesDirectoryURL.appendingPathComponent(id.name.value, isDirectory: true).appendingPathComponent("data", isDirectory: true)
+        let record = try ServiceInstanceRecord(id: id, packageIdentifier: ValkeyServiceModule.packageIdentifier, endpoint: .valkey(port: 16379), dataDirectory: dataDirectory.path)
+        try repository.saveManuallyClaimedInstance(record)
+        let module = ValkeyServiceModule(layout: layout, repository: repository)
+
+        XCTAssertEqual(try module.status(id: id).health, "data-directory-invalid")
+        XCTAssertThrowsError(try module.start(id: id)) { error in
+            XCTAssertEqual(error as? ValkeyServiceError, .invalidDataDirectory)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dataDirectory.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("runtime/valkey/missing").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: layout.logsDirectoryURL.appendingPathComponent("valkey/missing.log").path))
+    }
+
+    func testEmptyDataDirectoryPassesReadinessBeforePackageLookup() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-valkey-empty-data-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let store = try SQLiteStateStore(databaseURL: layout.databaseURL)
+        let repository = ServiceInstanceRepository(store: store)
+        let id = ServiceInstanceID(kind: .valkey, name: try ProjectInstanceName("empty"))
+        let dataDirectory = layout.valkeyInstancesDirectoryURL.appendingPathComponent(id.name.value, isDirectory: true).appendingPathComponent("data", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        let record = try ServiceInstanceRecord(id: id, packageIdentifier: ValkeyServiceModule.packageIdentifier, endpoint: .valkey(port: 16379), dataDirectory: dataDirectory.path)
+        try repository.saveManuallyClaimedInstance(record)
+        let module = ValkeyServiceModule(layout: layout, repository: repository)
+
+        XCTAssertEqual(try module.status(id: id).health, "stopped")
+        XCTAssertThrowsError(try module.start(id: id)) { error in
+            XCTAssertEqual(error as? ValkeyServiceError, .unsupportedPackage)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dataDirectory.path))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dataDirectory.path).isEmpty)
+    }
+
+    func testRemoveMissingDataDirectoryReleasesManualClaim() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-valkey-remove-missing-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let repository = ServiceInstanceRepository(store: try SQLiteStateStore(databaseURL: layout.databaseURL))
+        let id = ServiceInstanceID(kind: .valkey, name: try ProjectInstanceName("remove-missing"))
+        let dataDirectory = layout.valkeyInstancesDirectoryURL.appendingPathComponent(id.name.value, isDirectory: true).appendingPathComponent("data", isDirectory: true)
+        let record = try ServiceInstanceRecord(id: id, packageIdentifier: ValkeyServiceModule.packageIdentifier, endpoint: .valkey(port: try ValkeyServiceModule.availableLoopbackPort()), dataDirectory: dataDirectory.path)
+        try repository.saveManuallyClaimedInstance(record)
+        let module = ValkeyServiceModule(layout: layout, repository: repository)
+
+        XCTAssertEqual(try module.status(id: id).health, "data-directory-invalid")
+        try module.remove(id: id)
+
+        XCTAssertNil(try repository.instance(id))
+        XCTAssertFalse(try repository.isManuallyClaimed(id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dataDirectory.path))
+    }
+
+    func testRemoveInvalidDataDirectoryPreservesSymlinkTargetAndRefusesBusyPortAndProjectClaim() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-valkey-remove-invalid-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let repository = ServiceInstanceRepository(store: try SQLiteStateStore(databaseURL: layout.databaseURL))
+        let id = ServiceInstanceID(kind: .valkey, name: try ProjectInstanceName("remove-invalid"))
+        let dataDirectory = layout.valkeyInstancesDirectoryURL.appendingPathComponent(id.name.value, isDirectory: true).appendingPathComponent("data", isDirectory: true)
+        let outsideDirectory = root.appendingPathComponent("preserved", isDirectory: true)
+        try FileManager.default.createDirectory(at: outsideDirectory, withIntermediateDirectories: true)
+        let marker = outsideDirectory.appendingPathComponent("keep")
+        try Data("preserve".utf8).write(to: marker)
+        try FileManager.default.createDirectory(at: dataDirectory.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: dataDirectory, withDestinationURL: outsideDirectory)
+        let port = try ValkeyServiceModule.availableLoopbackPort()
+        let record = try ServiceInstanceRecord(id: id, packageIdentifier: ValkeyServiceModule.packageIdentifier, endpoint: .valkey(port: port), dataDirectory: dataDirectory.path)
+        try repository.saveManuallyClaimedInstance(record)
+        let module = ValkeyServiceModule(layout: layout, repository: repository)
+        let listener = try LoopbackListener(port: port)
+        defer { listener.close() }
+
+        XCTAssertEqual(try module.status(id: id).health, "data-directory-invalid")
+        XCTAssertThrowsError(try module.remove(id: id))
+        XCTAssertEqual(try Data(contentsOf: marker), Data("preserve".utf8))
+        XCTAssertEqual(try repository.instance(id), record)
+        XCTAssertTrue(try repository.isManuallyClaimed(id))
+
+        listener.close()
+        let projectDirectory = root.appendingPathComponent("project", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectDirectory, withIntermediateDirectories: true)
+        let registry = ProjectRegistry(store: try SQLiteStateStore(databaseURL: layout.databaseURL))
+        guard let projectID = try await registry.link(path: projectDirectory).id else { return XCTFail("linked project lacks an id") }
+        let binding = try ProjectServiceBinding(alias: ProjectBindingAlias("cache"), kind: .valkey, instance: id.name)
+        try repository.replaceProjectClaims([binding], for: projectID)
+        XCTAssertThrowsError(try module.remove(id: id))
+        XCTAssertEqual(try repository.instance(id), record)
+        XCTAssertTrue(try repository.isManuallyClaimed(id))
+
+        try repository.replaceProjectClaims([], for: projectID)
+        try module.remove(id: id)
+        XCTAssertNil(try repository.instance(id))
+        XCTAssertFalse(try repository.isManuallyClaimed(id))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dataDirectory.path))
+        XCTAssertEqual(try Data(contentsOf: marker), Data("preserve".utf8))
+    }
+
+    private final class LoopbackListener {
+        private var descriptor: Int32
+        init(port: Int) throws {
+            descriptor = socket(AF_INET, SOCK_STREAM, 0)
+            guard descriptor >= 0 else { throw NSError(domain: "listener", code: 1) }
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_addr = in_addr(s_addr: in_addr_t(0x7f000001).bigEndian)
+            address.sin_port = in_port_t(port).bigEndian
+            let bound = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            guard bound == 0, listen(descriptor, 4) == 0 else {
+                Darwin.close(descriptor)
+                throw NSError(domain: "listener", code: 2)
+            }
+        }
+        func close() {
+            guard descriptor >= 0 else { return }
+            Darwin.close(descriptor)
+            descriptor = -1
+        }
     }
 }

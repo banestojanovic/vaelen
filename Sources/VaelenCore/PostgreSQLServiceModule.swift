@@ -8,6 +8,7 @@ public enum PostgreSQLServiceError: Error, Equatable, Sendable, LocalizedError {
     case missingInstance
     case existingInstanceMismatch
     case nonemptyDataDirectory
+    case invalidDataDirectory
     case portConflict(Int)
     case processIdentityMismatch
     case processFailure(String)
@@ -20,6 +21,7 @@ public enum PostgreSQLServiceError: Error, Equatable, Sendable, LocalizedError {
         case .missingInstance: "The named PostgreSQL instance does not exist."
         case .existingInstanceMismatch: "The named PostgreSQL instance already exists with different settings."
         case .nonemptyDataDirectory: "The PostgreSQL data directory is not empty; existing files were preserved."
+        case .invalidDataDirectory: "The PostgreSQL data directory is missing, unsafe, or not initialized for PostgreSQL 18; existing files were preserved."
         case .portConflict(let port): "Loopback port \(port) is already in use."
         case .processIdentityMismatch: "The PostgreSQL process identity could not be verified; it was left untouched."
         case .processFailure(let reason): reason
@@ -97,10 +99,12 @@ public final class PostgreSQLServiceModule: @unchecked Sendable {
     public func status(id: ServiceInstanceID) throws -> PostgreSQLServiceStatus {
         lock.lock(); defer { lock.unlock() }
         guard let record = try repository.instance(id) else { return PostgreSQLServiceStatus(record: nil, health: "not-created", pid: nil, queryOutput: nil) }
-        guard let evidence = readEvidence(id) else { return PostgreSQLServiceStatus(record: record, health: "stopped", pid: nil, queryOutput: nil) }
+        guard let evidence = readEvidence(id) else {
+            return PostgreSQLServiceStatus(record: record, health: dataDirectoryIsReady(record, id: id) ? "stopped" : "data-directory-invalid", pid: nil, queryOutput: nil)
+        }
         guard processExists(evidence.pid) else {
             try? manager.removeItem(at: instancePaths(id).evidence)
-            return PostgreSQLServiceStatus(record: record, health: "stopped", pid: nil, queryOutput: nil)
+            return PostgreSQLServiceStatus(record: record, health: dataDirectoryIsReady(record, id: id) ? "stopped" : "data-directory-invalid", pid: nil, queryOutput: nil)
         }
         guard processMatches(evidence, record: record) else { return PostgreSQLServiceStatus(record: record, health: "identity-unverified", pid: evidence.pid, queryOutput: nil) }
         guard let package = try? validatedPackage(), package.appendingPathComponent("bin/psql").path == evidence.psqlPath else {
@@ -123,6 +127,7 @@ public final class PostgreSQLServiceModule: @unchecked Sendable {
         guard let record = try repository.instance(id) else { throw PostgreSQLServiceError.missingInstance }
         if let status = try? self.status(id: id), status.health == "healthy" { return }
         if let evidence = readEvidence(id), processExists(evidence.pid) { throw PostgreSQLServiceError.processIdentityMismatch }
+        guard dataDirectoryIsReady(record, id: id) else { throw PostgreSQLServiceError.invalidDataDirectory }
         let package = try validatedPackage()
         let port = record.endpoint.portNumbers.first
         guard portIsFree(port) else { throw PostgreSQLServiceError.portConflict(port) }
@@ -180,7 +185,9 @@ public final class PostgreSQLServiceModule: @unchecked Sendable {
     public func remove(id: ServiceInstanceID) throws {
         lock.lock(); defer { lock.unlock() }
         guard let record = try repository.instance(id) else { throw PostgreSQLServiceError.missingInstance }
-        guard try status(id: id).health == "stopped" else { throw PostgreSQLServiceError.runningOrClaimed }
+        let health = try status(id: id).health
+        guard (health == "stopped" || health == "data-directory-invalid"),
+              portIsFree(record.endpoint.portNumbers.first) else { throw PostgreSQLServiceError.runningOrClaimed }
         do { try repository.removeStoppedInstance(id) }
         catch { throw PostgreSQLServiceError.runningOrClaimed }
         _ = record
@@ -204,6 +211,17 @@ public final class PostgreSQLServiceModule: @unchecked Sendable {
         let socketToken = String(SHA256.hash(data: Data((layout.rootURL.path + "\u{0}" + id.name.value).utf8)).map { String(format: "%02x", $0) }.joined().prefix(24))
         let socket = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent("vpg-\(socketToken)", isDirectory: true)
         return Paths(root: root, data: root.appendingPathComponent("data", isDirectory: true), socket: socket, runtime: runtime, log: layout.logsDirectoryURL.appendingPathComponent("postgresql/\(id.name.value).log"), evidence: runtime.appendingPathComponent("process.json"))
+    }
+    private func dataDirectoryIsReady(_ record: ServiceInstanceRecord, id: ServiceInstanceID) -> Bool {
+        let data = instancePaths(id).data
+        guard URL(fileURLWithPath: record.dataDirectory).standardizedFileURL.path == data.standardizedFileURL.path,
+              let directoryValues = try? data.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              directoryValues.isDirectory == true, directoryValues.isSymbolicLink != true else { return false }
+        let versionURL = data.appendingPathComponent("PG_VERSION")
+        guard let versionValues = try? versionURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              versionValues.isRegularFile == true, versionValues.isSymbolicLink != true,
+              let version = try? String(contentsOf: versionURL, encoding: .utf8) else { return false }
+        return version.trimmingCharacters(in: .whitespacesAndNewlines) == "18"
     }
     private func validatedPackage() throws -> URL {
         if isExecutable(packageSource.appendingPathComponent("bin/postgres")), isExecutable(packageSource.appendingPathComponent("bin/initdb")), isExecutable(packageSource.appendingPathComponent("bin/psql")) {
