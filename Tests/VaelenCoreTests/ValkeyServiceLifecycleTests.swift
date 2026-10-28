@@ -65,6 +65,39 @@ final class ValkeyServiceLifecycleTests: XCTestCase {
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dataDirectory.path).isEmpty)
     }
 
+    func testRDBSnapshotWithoutAppendOnlyManifestRequiresExplicitRecovery() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-valkey-rdb-recovery-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        let repository = ServiceInstanceRepository(store: try SQLiteStateStore(databaseURL: layout.databaseURL))
+        let id = ServiceInstanceID(kind: .valkey, name: try ProjectInstanceName("snapshot"))
+        let dataDirectory = layout.valkeyInstancesDirectoryURL.appendingPathComponent(id.name.value, isDirectory: true).appendingPathComponent("data", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        let snapshot = Data("preserve this recovery candidate".utf8)
+        try snapshot.write(to: dataDirectory.appendingPathComponent("dump.rdb"))
+        let record = try ServiceInstanceRecord(id: id, packageIdentifier: ValkeyServiceModule.packageIdentifier, endpoint: .valkey(port: try ValkeyServiceModule.availableLoopbackPort()), dataDirectory: dataDirectory.path)
+        try repository.saveManuallyClaimedInstance(record)
+        let module = ValkeyServiceModule(layout: layout, repository: repository)
+
+        XCTAssertEqual(try module.status(id: id).health, "recovery-required")
+        XCTAssertThrowsError(try module.start(id: id)) { error in
+            XCTAssertEqual(error as? ValkeyServiceError, .recoveryRequired)
+        }
+        XCTAssertThrowsError(try module.remove(id: id))
+        XCTAssertTrue(try repository.isManuallyClaimed(id))
+        XCTAssertEqual(try Data(contentsOf: dataDirectory.appendingPathComponent("dump.rdb")), snapshot)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: layout.rootURL.appendingPathComponent("runtime/valkey/snapshot").path))
+
+        let appendOnlyDirectory = dataDirectory.appendingPathComponent("appendonlydir", isDirectory: true)
+        try FileManager.default.createDirectory(at: appendOnlyDirectory, withIntermediateDirectories: true)
+        XCTAssertEqual(try module.status(id: id).health, "recovery-required")
+        XCTAssertThrowsError(try module.start(id: id)) { error in
+            XCTAssertEqual(error as? ValkeyServiceError, .recoveryRequired)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: appendOnlyDirectory.appendingPathComponent("appendonly.aof.manifest").path))
+        XCTAssertEqual(try Data(contentsOf: dataDirectory.appendingPathComponent("dump.rdb")), snapshot)
+    }
+
     func testRemoveMissingDataDirectoryReleasesManualClaim() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-valkey-remove-missing-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }

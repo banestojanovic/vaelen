@@ -1,13 +1,14 @@
 import Foundation
 import Darwin
 
-public enum ValkeyServiceError: Error, Equatable, Sendable, LocalizedError {
+public enum ValkeyServiceError: Error, Equatable, Sendable, LocalizedError, CustomStringConvertible {
     case unsupportedPackage
     case invalidPackage(String)
     case missingInstance
     case existingInstanceMismatch
     case nonemptyDataDirectory
     case invalidDataDirectory
+    case recoveryRequired
     case portConflict(Int)
     case processIdentityMismatch
     case processFailure(String)
@@ -21,12 +22,15 @@ public enum ValkeyServiceError: Error, Equatable, Sendable, LocalizedError {
         case .existingInstanceMismatch: "The named Valkey instance already exists with different settings."
         case .nonemptyDataDirectory: "The Valkey data directory is not empty; existing files were preserved."
         case .invalidDataDirectory: "The Valkey data directory is missing or unsafe; existing files were preserved."
+        case .recoveryRequired: "The Valkey data directory has an RDB snapshot but no append-only manifest. The snapshot was left untouched; restore the append-only files or handle recovery explicitly."
         case .portConflict(let port): "Loopback port \(port) is already in use."
         case .processIdentityMismatch: "The Valkey process identity could not be verified; it was left untouched."
         case .processFailure(let reason): reason
         case .runningOrClaimed: "The Valkey instance must be stopped and unclaimed before removal."
         }
     }
+
+    public var description: String { errorDescription ?? "Valkey operation failed." }
 }
 
 public struct ValkeyServiceStatus: Equatable, Sendable {
@@ -98,11 +102,13 @@ public final class ValkeyServiceModule: @unchecked Sendable {
         guard let record = try repository.instance(id) else { return ValkeyServiceStatus(record: nil, health: "not-created", pid: nil, queryOutput: nil) }
         guard let evidence = readEvidence(id) else {
             guard dataDirectoryIsReady(record, id: id) else { return ValkeyServiceStatus(record: record, health: "data-directory-invalid", pid: nil, queryOutput: nil) }
+            if hasSnapshotWithoutAppendOnlyManifest(id) { return ValkeyServiceStatus(record: record, health: "recovery-required", pid: nil, queryOutput: nil) }
             return ValkeyServiceStatus(record: record, health: portIsFree(record.endpoint.portNumbers.first) ? "stopped" : "identity-unverified", pid: nil, queryOutput: nil)
         }
         guard processExists(evidence.pid) else {
             try? manager.removeItem(at: instancePaths(id).evidence)
-            return ValkeyServiceStatus(record: record, health: dataDirectoryIsReady(record, id: id) ? "stopped" : "data-directory-invalid", pid: nil, queryOutput: nil)
+            guard dataDirectoryIsReady(record, id: id) else { return ValkeyServiceStatus(record: record, health: "data-directory-invalid", pid: nil, queryOutput: nil) }
+            return ValkeyServiceStatus(record: record, health: hasSnapshotWithoutAppendOnlyManifest(id) ? "recovery-required" : "stopped", pid: nil, queryOutput: nil)
         }
         guard processMatches(evidence, record: record) else { return ValkeyServiceStatus(record: record, health: "identity-unverified", pid: evidence.pid, queryOutput: nil) }
         guard let package = try? validatedPackage(), package.appendingPathComponent("bin/valkey-cli").path == evidence.cliPath else {
@@ -130,6 +136,7 @@ public final class ValkeyServiceModule: @unchecked Sendable {
         if let status = try? self.status(id: id), status.health == "healthy" { return }
         if let evidence = readEvidence(id), processExists(evidence.pid) { throw ValkeyServiceError.processIdentityMismatch }
         guard dataDirectoryIsReady(record, id: id) else { throw ValkeyServiceError.invalidDataDirectory }
+        guard !hasSnapshotWithoutAppendOnlyManifest(id) else { throw ValkeyServiceError.recoveryRequired }
         let package = try validatedPackage()
         let port = record.endpoint.portNumbers.first
         guard portIsFree(port) else { throw ValkeyServiceError.portConflict(port) }
@@ -230,6 +237,14 @@ public final class ValkeyServiceModule: @unchecked Sendable {
               let values = try? data.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
               values.isDirectory == true, values.isSymbolicLink != true else { return false }
         return true
+    }
+    private func hasSnapshotWithoutAppendOnlyManifest(_ id: ServiceInstanceID) -> Bool {
+        let data = instancePaths(id).data
+        guard manager.fileExists(atPath: data.appendingPathComponent("dump.rdb").path) else { return false }
+        let appendOnlyDirectory = data.appendingPathComponent("appendonlydir", isDirectory: true)
+        guard let values = try? appendOnlyDirectory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              values.isDirectory == true, values.isSymbolicLink != true else { return true }
+        return !manager.fileExists(atPath: appendOnlyDirectory.appendingPathComponent("appendonly.aof.manifest").path)
     }
     private func validatedPackage() throws -> URL {
         if isExecutable(packageSource.appendingPathComponent("bin/valkey-server")), isExecutable(packageSource.appendingPathComponent("bin/valkey-cli")) {
