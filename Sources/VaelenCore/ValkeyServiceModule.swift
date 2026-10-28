@@ -130,6 +130,23 @@ public final class ValkeyServiceModule: @unchecked Sendable {
         return ValkeyServiceStatus(record: record, health: "healthy", pid: evidence.pid, queryOutput: output)
     }
 
+    /// Reports whether an explicit backup or restore may safely inspect this
+    /// instance. Unlike `status`, this always checks the endpoint and rejects
+    /// any process evidence, including stale evidence that needs reconciliation.
+    public func backupReadiness(id: ServiceInstanceID) throws -> ValkeyServiceStatus {
+        lock.lock(); defer { lock.unlock() }
+        guard let record = try repository.instance(id) else { return ValkeyServiceStatus(record: nil, health: "not-created", pid: nil, queryOutput: nil) }
+        guard dataDirectoryIsReady(record, id: id) else { return ValkeyServiceStatus(record: record, health: "data-directory-invalid", pid: nil, queryOutput: nil) }
+        var evidenceInfo = stat()
+        let evidenceLookup = lstat(instancePaths(id).evidence.path, &evidenceInfo)
+        let evidenceLookupError = errno
+        guard evidenceLookup != 0, evidenceLookupError == ENOENT, portIsFree(record.endpoint.portNumbers.first) else {
+            return ValkeyServiceStatus(record: record, health: "identity-unverified", pid: nil, queryOutput: nil)
+        }
+        let health = hasSnapshotWithoutAppendOnlyManifest(id) ? "recovery-required" : "stopped"
+        return ValkeyServiceStatus(record: record, health: health, pid: nil, queryOutput: nil)
+    }
+
     public func start(id: ServiceInstanceID) throws {
         lock.lock(); defer { lock.unlock() }
         guard let record = try repository.instance(id) else { throw ValkeyServiceError.missingInstance }

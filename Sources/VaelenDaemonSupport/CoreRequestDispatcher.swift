@@ -914,8 +914,8 @@ public actor CoreRequestDispatcher {
             guard status.record == record, status.health == "stopped" else { throw IPCErrorPayload(code: .invalidRequest, message: "The exact PostgreSQL instance must be verifiably stopped.") }
         } else {
             guard let valkey else { throw IPCErrorPayload(code: .invalidRequest, message: "Valkey is unavailable.") }
-            let status = try valkey.status(id: id)
-            guard status.record == record, status.health == "stopped" else { throw IPCErrorPayload(code: .invalidRequest, message: "The exact Valkey instance must be verifiably stopped.") }
+            let status = try valkey.backupReadiness(id: id)
+            guard status.record == record, status.pid == nil, ["stopped", "recovery-required"].contains(status.health) else { throw IPCErrorPayload(code: .invalidRequest, message: "The exact Valkey instance must be verifiably stopped with no live process, process evidence, or port conflict.") }
         }
         return record
     }

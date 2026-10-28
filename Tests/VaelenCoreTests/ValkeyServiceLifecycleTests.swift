@@ -80,6 +80,26 @@ final class ValkeyServiceLifecycleTests: XCTestCase {
         let module = ValkeyServiceModule(layout: layout, repository: repository)
 
         XCTAssertEqual(try module.status(id: id).health, "recovery-required")
+        XCTAssertEqual(try module.backupReadiness(id: id).health, "recovery-required")
+        if geteuid() != 0 {
+            let runtimeDirectory = layout.rootURL.appendingPathComponent("runtime/valkey/\(id.name.value)", isDirectory: true)
+            try FileManager.default.createDirectory(at: runtimeDirectory, withIntermediateDirectories: true)
+            defer {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: runtimeDirectory.path)
+                try? FileManager.default.removeItem(at: runtimeDirectory)
+            }
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: runtimeDirectory.path)
+            XCTAssertEqual(try module.backupReadiness(id: id).health, "identity-unverified", "an inaccessible evidence path must block maintenance")
+        }
+        let listener = try LoopbackListener(port: record.endpoint.portNumbers.first)
+        XCTAssertEqual(try module.backupReadiness(id: id).health, "identity-unverified", "recovery-required data must not bypass a busy endpoint")
+        listener.close()
+        let evidenceURL = layout.rootURL.appendingPathComponent("runtime/valkey/\(id.name.value)/process.json")
+        try FileManager.default.createDirectory(at: evidenceURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{\"pid\":2147483646,\"startedAt\":\"unknown\",\"executable\":\"unknown\",\"command\":\"unknown\",\"dataDirectory\":\"unknown\",\"port\":1,\"cliPath\":\"unknown\"}".utf8).write(to: evidenceURL)
+        XCTAssertEqual(try module.backupReadiness(id: id).health, "identity-unverified", "unreconciled process evidence must block maintenance")
+        try FileManager.default.removeItem(at: evidenceURL)
+        try FileManager.default.removeItem(at: evidenceURL.deletingLastPathComponent())
         XCTAssertThrowsError(try module.start(id: id)) { error in
             XCTAssertEqual(error as? ValkeyServiceError, .recoveryRequired)
         }
@@ -91,6 +111,7 @@ final class ValkeyServiceLifecycleTests: XCTestCase {
         let appendOnlyDirectory = dataDirectory.appendingPathComponent("appendonlydir", isDirectory: true)
         try FileManager.default.createDirectory(at: appendOnlyDirectory, withIntermediateDirectories: true)
         XCTAssertEqual(try module.status(id: id).health, "recovery-required")
+        XCTAssertEqual(try module.backupReadiness(id: id).health, "recovery-required")
         XCTAssertThrowsError(try module.start(id: id)) { error in
             XCTAssertEqual(error as? ValkeyServiceError, .recoveryRequired)
         }

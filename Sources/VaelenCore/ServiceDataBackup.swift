@@ -59,6 +59,10 @@ public enum ServiceDataBackupStore {
     private static var manager: FileManager { FileManager() }
 
     public static func create(from source: URL, at destination: URL, engine: String, instance: String, packageIdentifier: String) throws -> ServiceDataBackupInspection {
+        try create(from: source, at: destination, engine: engine, instance: instance, packageIdentifier: packageIdentifier, onFileCreated: nil)
+    }
+
+    static func create(from source: URL, at destination: URL, engine: String, instance: String, packageIdentifier: String, onFileCreated: ((URL) -> Void)?) throws -> ServiceDataBackupInspection {
         let target = destination.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(destination.lastPathComponent, isDirectory: true)
         guard !existsAtPathIncludingBrokenSymlink(target) else { throw ServiceDataBackupError.existingDestination }
         let parent = target.deletingLastPathComponent()
@@ -66,7 +70,8 @@ public enum ServiceDataBackupStore {
         guard sourceInfo.isDirectory, !pathsOverlap(source.resolvingSymlinksInPath().standardizedFileURL.path, target.path) else { throw ServiceDataBackupError.invalidPath("source and destination overlap") }
         let sourceDigestBefore = try digestTree(source)
         let staging = parent.appendingPathComponent(".\(target.lastPathComponent).staging-\(UUID().uuidString)", isDirectory: true)
-        try manager.createDirectory(at: staging.appendingPathComponent("data", isDirectory: true), withIntermediateDirectories: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: NSNumber(value: 0o700)])
+        try manager.createDirectory(at: staging.appendingPathComponent("data", isDirectory: true), withIntermediateDirectories: false, attributes: [.posixPermissions: NSNumber(value: 0o700)])
         do {
             let sourceRootInfo = sourceInfo
             var files: [ServiceDataBackupFile] = []
@@ -79,7 +84,7 @@ public enum ServiceDataBackupStore {
                     directories.append(.init(path: entry.path, permissions: entry.permissions))
                 } else {
                     try manager.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    let (size, digest) = try copyAndHash(from: sourceURL, to: targetURL)
+                    let (size, digest) = try copyAndHash(from: sourceURL, to: targetURL, onFileCreated: onFileCreated)
                     try manager.setAttributes([.posixPermissions: NSNumber(value: entry.permissions)], ofItemAtPath: targetURL.path)
                     files.append(.init(path: entry.path, bytes: size, sha256: digest, permissions: entry.permissions))
                 }
@@ -150,7 +155,7 @@ public enum ServiceDataBackupStore {
         let resolvedStaging = staging.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(staging.lastPathComponent).standardizedFileURL.path
         guard !pathsOverlap(resolvedBundle, resolvedStaging) else { throw ServiceDataBackupError.invalidPath("bundle and restore staging overlap") }
         guard !manager.fileExists(atPath: staging.path) else { throw ServiceDataBackupError.existingDestination }
-        try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: NSNumber(value: 0o700)])
         do {
             let dataInfo = try fileInfo(bundle.appendingPathComponent("data", isDirectory: true))
             guard dataInfo.isDirectory, dataInfo.permissions == manifest.dataDirectoryPermissions else { throw ServiceDataBackupError.invalidBundle("data root permissions differ") }
@@ -252,9 +257,12 @@ public enum ServiceDataBackupStore {
         return (size, hasher.finalize().map { String(format: "%02x", $0) }.joined())
     }
 
-    private static func copyAndHash(from source: URL, to destination: URL) throws -> (UInt64, String) {
+    private static func copyAndHash(from source: URL, to destination: URL, onFileCreated: ((URL) -> Void)? = nil) throws -> (UInt64, String) {
         let input = try FileHandle(forReadingFrom: source); defer { try? input.close() }
-        guard manager.createFile(atPath: destination.path, contents: nil) else { throw ServiceDataBackupError.invalidPath(destination.path) }
+        let descriptor = open(destination.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+        guard descriptor >= 0 else { throw ServiceDataBackupError.invalidPath(destination.path) }
+        close(descriptor)
+        onFileCreated?(destination)
         let output = try FileHandle(forWritingTo: destination); defer { try? output.close() }
         var hasher = SHA256(); var size: UInt64 = 0
         while true { let data = try input.read(upToCount: chunkSize) ?? Data(); if data.isEmpty { break }; try output.write(contentsOf: data); hasher.update(data: data); size += UInt64(data.count) }

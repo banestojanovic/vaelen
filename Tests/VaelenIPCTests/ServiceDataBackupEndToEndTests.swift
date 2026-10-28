@@ -123,6 +123,41 @@ final class ServiceDataBackupEndToEndTests: XCTestCase {
                 XCTAssertNotEqual(staleApply.status, 0, "restore must reject changed \(engine) data after preview")
                 XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path), "stale preview rejection must preserve current \(engine) target")
                 try FileManager.default.removeItem(at: marker)
+                if engine == "valkey" {
+                    let dataDirectory = URL(fileURLWithPath: dataPath, isDirectory: true)
+                    let appendOnlyDirectory = dataDirectory.appendingPathComponent("appendonlydir", isDirectory: true)
+                    for (caseName, removeManifest) in [("absent-aof-directory", false), ("missing-aof-manifest", true)] {
+                        if removeManifest {
+                            try FileManager.default.removeItem(at: appendOnlyDirectory.appendingPathComponent("appendonly.aof.manifest"))
+                        } else {
+                            try FileManager.default.removeItem(at: appendOnlyDirectory)
+                        }
+                        let snapshotURL = dataDirectory.appendingPathComponent("dump.rdb")
+                        let snapshotBefore = try Data(contentsOf: snapshotURL)
+                        let recoveryStatus = try runVal(valPath, root: root, args: statusArgs(engine, name))
+                        XCTAssertEqual(recoveryStatus.status, 0, "\(recoveryStatus.error)\n\(recoveryStatus.output)")
+                        XCTAssertEqual(try JSONDecoder().decode(ServiceInstanceLifecycleResult.self, from: Data(recoveryStatus.output.utf8)).health, "recovery-required")
+                        let damagedBundle = root.appendingPathComponent("backups/\(caseName).bundle", isDirectory: true)
+                        let preserveDamaged = try runVal(valPath, root: root, args: ["service", "backup", "create", engine, name, damagedBundle.path, "--json"])
+                        XCTAssertEqual(preserveDamaged.status, 0, "\(preserveDamaged.error)\n\(preserveDamaged.output)")
+                        XCTAssertEqual(try ServiceDataBackupStore.verify(damagedBundle).manifest.engine, "valkey")
+                        XCTAssertEqual(try Data(contentsOf: snapshotURL), snapshotBefore, "backup must preserve the recovery candidate")
+                        let recoveryPreview = try runVal(valPath, root: root, args: ["service", "backup", "preview", engine, name, bundle.path, "--json"])
+                        XCTAssertEqual(recoveryPreview.status, 0, "\(recoveryPreview.error)\n\(recoveryPreview.output)")
+                        let recoveryResult = try JSONDecoder().decode(ServiceDataBackupResult.self, from: Data(recoveryPreview.output.utf8))
+                        let recoveryPath = try XCTUnwrap(recoveryResult.recoveryPath)
+                        let recoveryApply = try runVal(valPath, root: root, args: ["service", "backup", "apply", engine, name, bundle.path, "--token", try XCTUnwrap(recoveryResult.token), "--json"])
+                        XCTAssertEqual(recoveryApply.status, 0, "\(recoveryApply.error)\n\(recoveryApply.output)")
+                        let savedDamaged = try ServiceDataBackupStore.verify(URL(fileURLWithPath: recoveryPath))
+                        XCTAssertTrue(savedDamaged.manifest.files.contains(where: { $0.path == "dump.rdb" }), "restore must retain the broken target as a recovery bundle")
+                        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: recoveryPath).appendingPathComponent("data/dump.rdb")), snapshotBefore)
+                        let recoverStart = try runVal(valPath, root: root, args: startArgs(engine, name))
+                        XCTAssertEqual(recoverStart.status, 0, "\(recoverStart.error)\n\(recoverStart.output)")
+                        XCTAssertEqual(try readValue(engine: engine, clientPath: clientPath, dataPath: dataPath, port: port), "original")
+                        let recoverStop = try runVal(valPath, root: root, args: stopArgs(engine, name))
+                        XCTAssertEqual(recoverStop.status, 0, "\(recoverStop.error)\n\(recoverStop.output)")
+                    }
+                }
             }
             XCTAssertEqual(try repository.inventorySnapshot(), claimsBefore)
             XCTAssertEqual(try repository.claims(for: pgId), [.manual(instance: pgId)])

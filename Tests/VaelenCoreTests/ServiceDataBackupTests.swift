@@ -3,6 +3,33 @@ import Darwin
 @testable import VaelenCore
 
 final class ServiceDataBackupTests: XCTestCase {
+    func testCopyKeepsStagingAndBytesPrivateUntilCopyCompletes() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-private-backup-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try Data(repeating: 0x5a, count: 1024 * 1024).write(to: source.appendingPathComponent("secret"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: source.appendingPathComponent("secret").path)
+        let bundle = root.appendingPathComponent("bundle", isDirectory: true)
+        var observed: [(file: UInt16, data: UInt16, bundle: UInt16)] = []
+
+        _ = try ServiceDataBackupStore.create(from: source, at: bundle, engine: "valkey", instance: "private", packageIdentifier: "valkey-9", onFileCreated: { file in
+            let number = { (url: URL) -> UInt16 in
+                ((try? FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions]) as? NSNumber)?.uint16Value ?? 0
+            }
+            let dataRoot = file.deletingLastPathComponent().deletingLastPathComponent()
+            let stagingRoot = dataRoot.deletingLastPathComponent()
+            observed.append((number(file), number(dataRoot), number(stagingRoot)))
+        })
+
+        XCTAssertEqual(observed.count, 1)
+        XCTAssertEqual(observed[0].file & 0o077, 0)
+        XCTAssertEqual(observed[0].data & 0o077, 0)
+        XCTAssertEqual(observed[0].bundle & 0o077, 0)
+        let finalBundleMode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: bundle.path)[.posixPermissions] as? NSNumber).uint16Value
+        XCTAssertEqual(finalBundleMode, 0o700)
+    }
+
     func testUnreadableDescendantCannotProduceOrVerifyIncompleteBackup() throws {
         guard geteuid() != 0 else { throw XCTSkip("Permissions require an unprivileged process.") }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-inaccessible-backup-\(UUID().uuidString)")
