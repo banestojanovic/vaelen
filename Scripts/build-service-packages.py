@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import contextlib
 import dataclasses
 import gzip
 import hashlib
@@ -191,7 +192,7 @@ def package_record(package_id: str, archive: pathlib.Path, payload: pathlib.Path
 
 def make_manifest(packages: list[dict]) -> dict:
     return {"schema_version": 1, "platform": "macos", "architecture": "arm64", "minimum_macos": "14.0", "packages": packages,
-            "same_host_repeatability": {"postgresql": "open", "valkey": "verified"},
+            "same_host_repeatability": {"postgresql": "verified", "valkey": "verified"},
             "release_gates": {"license_review": "open", "upstream_authenticity_review": "open", "signing_notarization": "open", "macos_14_execution": "open"}}
 
 
@@ -328,7 +329,8 @@ def smoke_package(package: pathlib.Path, package_id: str, scratch: pathlib.Path,
 
 def clean_environment(sdk: str, build_root: pathlib.Path) -> dict:
     resolved_root = build_root.resolve()
-    file_prefix_map = f"-ffile-prefix-map={build_root}=/vaelen-build -ffile-prefix-map={resolved_root}=/vaelen-build"
+    mapped_roots = dict.fromkeys((str(build_root), str(resolved_root)))
+    file_prefix_map = " ".join(f"-ffile-prefix-map={root}=/vaelen-build" for root in mapped_roots)
     oso_prefix = resolved_root
     env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": os.environ.get("HOME", "/tmp"), "SDKROOT": sdk,
            "MACOSX_DEPLOYMENT_TARGET": "14.0", "SOURCE_DATE_EPOCH": str(LOCK_DATA["source_date_epoch"]), "ZERO_AR_DATE": "1", "LC_ALL": "C", "TZ": "UTC", "COPYFILE_DISABLE": "1"}
@@ -346,6 +348,27 @@ def normalize_build_paths(value: str, build_root: pathlib.Path) -> str:
     if resolved_root != lexical_root:
         value = value.replace(resolved_root, "$BUILD_ROOT_REAL")
     return value.replace(lexical_root, "$BUILD_ROOT")
+
+
+@contextlib.contextmanager
+def stable_build_workspace(root: pathlib.Path = pathlib.Path("/private/tmp/vaelen-service-package-build")):
+    """Use one canonical path because PostgreSQL embeds configure arguments."""
+    try:
+        root.mkdir(mode=0o700)
+    except FileExistsError as error:
+        raise RuntimeError(f"build workspace already exists; inspect before removing it: {root}") from error
+    identity = root.stat()
+    try:
+        yield root
+    finally:
+        try:
+            current = root.lstat()
+        except FileNotFoundError:
+            current = None
+        if current is not None:
+            if root.is_symlink() or (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
+                raise RuntimeError(f"build workspace identity changed; preserving it: {root}")
+            shutil.rmtree(root)
 
 
 def find_macho_paths(root: pathlib.Path) -> list[pathlib.Path]:
@@ -475,8 +498,7 @@ def build(args) -> None:
         raise ValueError(f"output must not exist: {output}")
     if output == cache or output in cache.parents or cache in output.parents:
         raise ValueError("source cache and output must not overlap")
-    with tempfile.TemporaryDirectory(prefix="vaelen-service-build-") as temporary:
-        work = pathlib.Path(temporary)
+    with stable_build_workspace() as work:
         build_root = work
         env = clean_environment(subprocess.check_output(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip(), build_root)
         sdk_version = subprocess.check_output(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True).strip()

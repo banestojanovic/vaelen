@@ -4,12 +4,10 @@ Queue owner: the project owner. A queue item is not approval for destructive, pr
 
 ## Current priorities
 
-Items below are ordered by the owner through current development work and tracked audit TODOs. Confirm scope and acceptance before implementation when a note is exploratory.
+Items below reconcile the current handoff with the open acceptance records. A queue item is not permission to change installed-app state, global services, or real project data.
 
-1. **Finish project-service lifecycle recovery** — close the active PostgreSQL and Valkey restart/recovery slice; inspect the current lifecycle tests and `.audit/project-service-environments.todo.md`, then run the focused lifecycle and recovery fixtures.
-2. **Complete service package lane** — inspect `.audit/project-service-package-lane.todo.md`; define acceptance and bounded tests before changing package resolution or installation.
-3. **Review recent PHP artifact and metadata redirects** — inspect `.audit/php-artifact-redirect.todo.md` and `.audit/php-metadata-redirect.todo.md`; reproduce current behavior, document any real user-visible gap, then scope a fix.
-4. **Validate schema 9 update compatibility** — inspect `.audit/schema9-update.todo.md`; use isolated update fixtures and preserve rollback/recovery guarantees.
-5. **Continue Herd replacement acceptance** — after the above, choose the next user-facing gap from `docs/ARCHITECTURE.md` and the current acceptance records; write explicit observable criteria before implementation.
+1. **Resolve the outstanding owner decisions** — decide the recovery disposition for the earlier schema-update fixture incident and whether to add Valkey 9.1.3 as a separately identified package with an explicit update path. Preserve the retained snapshots and leave package resolution unchanged until those decisions are recorded. See `docs/HANDOFF.md`, `.audit/schema9-update.todo.md`, and `.audit/project-service-package-lane.todo.md`.
+2. **Close the remaining service package release gates** — finish the full license review, authenticated source provenance, signing/notarization, and macOS 14 execution checks. PostgreSQL same-host repeatability is now verified on the recorded macOS 27/Xcode 27.1 toolchain; do not claim cross-toolchain or macOS 14 coverage from that evidence. Keep Valkey 9.1.3 work behind the owner decision above.
+3. **Continue Herd replacement acceptance** — choose the next safe user-facing gap from `docs/ARCHITECTURE.md` and `.audit/project-service-environments.todo.md`; state observable criteria before implementation. The full adoption-to-working-site installed-app journey and remaining data-safe maintenance/recovery acceptance are still open.
 
 Do not process the whole list in one unattended run unless the owner names that scope. Stop at the requested shift size or when a product decision is required.

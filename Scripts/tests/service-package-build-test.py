@@ -37,6 +37,26 @@ class PackageDriverTests(unittest.TestCase):
         self.assertNotIn("/tmp/unique-build-root", stable_flags)
         self.assertIn("$BUILD_ROOT_REAL", stable_flags)
 
+    def test_build_workspace_uses_same_path_and_cleans_only_its_own_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "canonical-build"
+            for _ in range(2):
+                with service_packages.stable_build_workspace(root) as workspace:
+                    self.assertEqual(root, workspace)
+                    self.assertTrue(workspace.is_dir())
+                self.assertFalse(root.exists())
+
+    def test_build_workspace_preserves_preexisting_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "existing-build"
+            root.mkdir()
+            marker = root / "keep"
+            marker.write_text("unowned")
+            with self.assertRaisesRegex(RuntimeError, "already exists"):
+                with service_packages.stable_build_workspace(root):
+                    self.fail("preexisting build workspace was accepted")
+            self.assertEqual("unowned", marker.read_text())
+
     def test_postgresql_runtime_allowlist_excludes_pg_config(self):
         self.assertNotIn("pg_config", service_packages.POSTGRES_BINARIES)
 
@@ -178,7 +198,7 @@ class PackageDriverTests(unittest.TestCase):
 
     def test_manifest_records_per_package_repeatability_state(self):
         manifest = service_packages.make_manifest([])
-        self.assertEqual({"postgresql": "open", "valkey": "verified"}, manifest["same_host_repeatability"])
+        self.assertEqual({"postgresql": "verified", "valkey": "verified"}, manifest["same_host_repeatability"])
 
     def test_verifier_rejects_symlink_manifest_and_duplicate_packages(self):
         with tempfile.TemporaryDirectory() as temporary:
