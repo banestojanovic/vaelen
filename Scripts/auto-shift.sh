@@ -56,7 +56,7 @@ run_session() {
   local log_path=$1 result_path=$2
   if [ "$engine" = codex ]; then
     printf '%s\n' "$prompt" | codex exec --cd "$PWD" --model gpt-6.1-luna \
-      --sandbox workspace-write --approve-for-me --output-last-message "$result_path" - \
+      --approve-for-me --output-last-message "$result_path" - \
       >"$log_path" 2>&1
   else
     printf '%s\n' "$prompt" | claude -p --model sonnet --permission-mode acceptEdits \
