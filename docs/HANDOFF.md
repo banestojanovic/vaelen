@@ -6,8 +6,8 @@ Read the Current block, then `AGENTS.md`, `docs/NEXT-PLAN.md`, and the relevant 
 
 Updated 2026-10-28 by Codex.
 Done: Auto-shift now starts a fresh session from the invoking client: Claude Code uses `claude -p`; Codex uses `codex exec` with `gpt-6.1-luna` and workspace-write. Yuva has the same routing.
-Checked: `bash -n` and mocked Claude/Codex launcher smoke checks passed in both repositories; `git diff --check` passed. No product tests apply to these workflow changes.
-Unverified: No real unattended queue round was completed; the previous Claude attempt stopped without a commit.
+Checked: `bash -n` and mocked Claude/Codex launcher smoke checks passed in both repositories; `git diff --check` passed. Codex launcher uses the supported `--approve-for-me` with workspace-write for unattended approval routing. No product tests apply to these workflow changes.
+Unverified: No real unattended queue round has completed yet.
 Next: Invoke `$auto-shift` in Codex or `/auto-shift` in Claude Code to continue the current queue item. The requested `Vaelen-dev-harness` removal remains blocked by automatic review.
 Traps: `.audit/` contains active TODOs. Cleanup already reclaimed about 9.2 GiB of Swift builds, removed Vaelen DerivedData and generated verification records, and removed 10 Python bytecode cache files. `~/Library/Caches/com.apple.python/private/tmp` is now empty. About 49 GiB is available.
 
