@@ -222,7 +222,7 @@ public extension ServiceInstanceRepository {
     }
 
     private static func allowedValkeyUpdateTransition(from: ValkeyUpdatePhase, to: ValkeyUpdatePhase) -> Bool {
-        if to == .failed || to == .recoveryRequired { return from != .verified && from != .failed }
+        if to == .failed || to == .recoveryRequired { return from != .verified && from != .failed && from != .recoveryRequired }
         return switch (from, to) {
         case (.prepared, .backupReady), (.backupReady, .targetCreated), (.targetCreated, .dataCopied), (.dataCopied, .targetStarted), (.targetStarted, .verified): true
         default: false

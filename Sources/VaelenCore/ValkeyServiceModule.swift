@@ -59,6 +59,26 @@ public final class ValkeyServiceModule: @unchecked Sendable {
         self.shutdownTimeout = shutdownTimeout
     }
 
+    /// Converts update work left by a previous Core lifetime to a durable,
+    /// fail-closed state without starting or signalling any service process.
+    public func recoverInterruptedUpdates() throws -> [ValkeyUpdateOperation] {
+        lock.lock(); defer { lock.unlock() }
+        let pending = try repository.unfinishedValkeyUpdates()
+        var recovered = [ValkeyUpdateOperation]()
+        for operation in pending where operation.phase != .recoveryRequired {
+            let evidence = operation.targetProcessEvidence ?? (try? Data(contentsOf: instancePaths(operation.target.id).evidence))
+            let interrupted = try ValkeyUpdateOperation(id: operation.id, source: operation.source, target: operation.target,
+                recoveryBundlePath: operation.recoveryBundlePath, recoveryBundleSHA256: operation.recoveryBundleSHA256,
+                copiedDataSHA256: operation.copiedDataSHA256, targetProcessEvidence: evidence,
+                probeResults: operation.probeResults, phase: .recoveryRequired,
+                failure: "Core restarted while the update was in phase \(operation.phase.rawValue); explicit recovery is required.",
+                createdAt: operation.createdAt)
+            try repository.advanceValkeyUpdate(interrupted, expectedPhase: operation.phase)
+            recovered.append(interrupted)
+        }
+        return recovered
+    }
+
     public static func availableLoopbackPort() throws -> Int {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw ValkeyServiceError.processFailure("Could not allocate a loopback socket.") }

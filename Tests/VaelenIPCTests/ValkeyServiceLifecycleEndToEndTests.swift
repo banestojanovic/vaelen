@@ -7,6 +7,78 @@ import VaelenIPC
 import VaelenDaemonSupport
 
 final class ValkeyServiceLifecycleEndToEndTests: XCTestCase {
+    func testPrivateCoreStartupMarksInterruptedValkeyUpdateRecoveryRequired() async throws {
+        guard let sourcePath = ProcessInfo.processInfo.environment["VAELEN_TEST_VALKEY_PACKAGE_ROOT"],
+              let targetPath = ProcessInfo.processInfo.environment["VAELEN_TEST_VALKEY_UPDATE_PACKAGE_ROOT"] else {
+            throw XCTSkip("Run Scripts/tests/valkey-service-lifecycle-test.sh to supply both pinned Valkey package fixtures.")
+        }
+        let root = URL(fileURLWithPath: "/private/tmp/vvk-update-restart-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        try FileManager.default.createDirectory(at: layout.stateDirectoryURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: layout.valkeyPackagesDirectoryURL, withIntermediateDirectories: true)
+        let targetPackage = layout.valkeyPackagesDirectoryURL.appendingPathComponent("valkey-9.1.3", isDirectory: true)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: targetPath, isDirectory: true), to: targetPackage)
+        let store = try SQLiteStateStore(databaseURL: layout.databaseURL)
+        let repository = ServiceInstanceRepository(store: store)
+        let module = ValkeyServiceModule(layout: layout, repository: repository, packageRoot: URL(fileURLWithPath: sourcePath, isDirectory: true))
+        let sourceID = ServiceInstanceID(kind: .valkey, name: try ProjectInstanceName("source"))
+        let sourcePort = try ValkeyServiceModule.availableLoopbackPort()
+        let source = try module.create(id: sourceID, port: sourcePort)
+        let projectDirectory = root.appendingPathComponent("project", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectDirectory, withIntermediateDirectories: true)
+        let linkedProject = try await ProjectRegistry(store: store).link(path: projectDirectory)
+        let project = try XCTUnwrap(linkedProject.id)
+        let binding = try ProjectServiceBinding(alias: ProjectBindingAlias("cache"), kind: .valkey, instance: sourceID.name, version: source.packageIdentifier)
+        try repository.replaceProjectClaims([binding], for: project)
+        let targetID = ServiceInstanceID(kind: .valkey, name: try ProjectInstanceName("source-v2"))
+        let backups = root.appendingPathComponent("backups", isDirectory: true)
+        try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true)
+        let targetPort = try ValkeyServiceModule.availableLoopbackPort()
+        let prepared = try module.prepareUpdate(sourceID: sourceID, targetID: targetID, targetPackageIdentifier: "valkey-9.1.3",
+            targetPort: targetPort, recoveryBundleURL: backups.appendingPathComponent("source.bundle", isDirectory: true))
+        let copied = try module.materializeUpdateTarget(operationID: prepared.operation.id)
+        let targetData = URL(fileURLWithPath: copied.target.dataDirectory, isDirectory: true)
+        let retained = Data("preserve copied candidate".utf8)
+        try retained.write(to: targetData.appendingPathComponent("restart-marker"))
+        let targetDigest = try ServiceDataBackupStore.digestTree(targetData)
+        let dispatcher = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: getpid()), registry: ProjectRegistry(store: store),
+            valkey: module, serviceInstances: repository, logs: CoreLogCatalog(layout: layout))
+
+        await dispatcher.restoreServicesOnStartup()
+        for _ in 0..<300 {
+            if try repository.valkeyUpdate(id: copied.id)?.phase == .recoveryRequired { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        let recovered = try XCTUnwrap(repository.valkeyUpdate(id: copied.id))
+        XCTAssertEqual(recovered.phase, .recoveryRequired)
+        XCTAssertEqual(try module.status(id: sourceID).health, "update-in-progress")
+        XCTAssertEqual(try module.status(id: targetID).health, "update-in-progress")
+        XCTAssertThrowsError(try module.start(id: sourceID)) { error in
+            guard case ValkeyServiceError.updateSourceUnavailable(let reason) = error else { return XCTFail("unexpected source start error: \(error)") }
+            XCTAssertTrue(reason.contains("unfinished update operation"))
+        }
+        XCTAssertThrowsError(try module.start(id: targetID)) { error in
+            guard case ValkeyServiceError.updateSourceUnavailable(let reason) = error else { return XCTFail("unexpected target start error: \(error)") }
+            XCTAssertTrue(reason.contains("unfinished update operation"))
+        }
+        XCTAssertEqual(try ServiceDataBackupStore.digestTree(targetData), targetDigest)
+        XCTAssertEqual(try Data(contentsOf: targetData.appendingPathComponent("restart-marker")), retained)
+        XCTAssertEqual(Set(try repository.claims(for: sourceID)), Set([.manual(instance: sourceID), .project(projectID: project, binding: binding)]))
+        XCTAssertTrue(try repository.claims(for: targetID).isEmpty)
+        XCTAssertNil(recovered.targetProcessEvidence)
+        XCTAssertEqual(try repository.unfinishedValkeyUpdates().map(\.id), [copied.id])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: layout.rootURL.appendingPathComponent("runtime/valkey/source-v2/process.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: layout.rootURL.appendingPathComponent("runtime/valkey/source/process.json").path))
+        XCTAssertEqual(try module.backupReadiness(id: sourceID).health, "stopped")
+        XCTAssertEqual(try module.backupReadiness(id: targetID).health, "stopped")
+        let statusResponse = await dispatcher.dispatch(IPCRequest(method: .status), handshaken: true)
+        guard case .status(let status) = statusResponse.response.result else { return XCTFail("expected Core status") }
+        XCTAssertNotNil(status.serviceIssues?["project-service.valkey.source"])
+        XCTAssertEqual(try ServiceDataBackupStore.inspect(URL(fileURLWithPath: prepared.operation.recoveryBundlePath)), prepared.recoveryBundle)
+        try FileManager.default.removeItem(at: root)
+    }
+
     func testActualValChildLifecycleThroughPrivateCore() async throws {
         guard let valPath = ProcessInfo.processInfo.environment["VAELEN_VAL_EXECUTABLE"],
               let packagePath = ProcessInfo.processInfo.environment["VAELEN_TEST_VALKEY_PACKAGE_ROOT"] else {

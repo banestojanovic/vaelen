@@ -1601,7 +1601,7 @@ public actor CoreRequestDispatcher {
         guard !restorationStarted else { return }
         restorationStarted = true
         let intents = serviceIntents
-        let php = self.php, mysql = self.mysql, mailpit = self.mailpit
+        let php = self.php, mysql = self.mysql, mailpit = self.mailpit, valkey = self.valkey
         let router = self.router, dns = self.dns, ports = self.ports
         let projectServices = self.projectServiceBindings
         let routes = routeIntents.values.map(\.route)
@@ -1662,6 +1662,8 @@ public actor CoreRequestDispatcher {
             guard !Task.isCancelled else { return }
             if enabled.contains("mailpit"), let mailpit { await note("mailpit") { _ = try mailpit.start() } }
             guard !Task.isCancelled else { return }
+            do { if let valkey { _ = try valkey.recoverInterruptedUpdates() } }
+            catch { Logger(subsystem: "dev.vaelen.daemon", category: "service-restoration").error("Interrupted Valkey update recovery could not be journaled: \(String(describing: error), privacy: .public)") }
             do {
                 let failures = try projectServices.recoverClaimedInstances()
                 let failedKeys = Set(failures.map(\.serviceKey))
