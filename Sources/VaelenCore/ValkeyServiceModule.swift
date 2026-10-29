@@ -101,8 +101,14 @@ public final class ValkeyServiceModule: @unchecked Sendable {
 
     public func status(id: ServiceInstanceID) throws -> ValkeyServiceStatus {
         lock.lock(); defer { lock.unlock() }
+        return try statusLocked(id: id, permittingUpdateOperationID: nil)
+    }
+
+    private func statusLocked(id: ServiceInstanceID, permittingUpdateOperationID: UUID?) throws -> ValkeyServiceStatus {
         guard let record = try repository.instance(id) else { return ValkeyServiceStatus(record: nil, health: "not-created", pid: nil, queryOutput: nil) }
-        if try updateOperationTouches(id) { return ValkeyServiceStatus(record: record, health: "update-in-progress", pid: nil, queryOutput: nil) }
+        if let update = try pendingUpdateTouching(id), update.id != permittingUpdateOperationID {
+            return ValkeyServiceStatus(record: record, health: "update-in-progress", pid: nil, queryOutput: nil)
+        }
         guard let evidence = readEvidence(id) else {
             guard dataDirectoryIsReady(record, id: id) else { return ValkeyServiceStatus(record: record, health: "data-directory-invalid", pid: nil, queryOutput: nil) }
             if hasSnapshotWithoutAppendOnlyManifest(id) { return ValkeyServiceStatus(record: record, health: "recovery-required", pid: nil, queryOutput: nil) }
@@ -260,11 +266,92 @@ public final class ValkeyServiceModule: @unchecked Sendable {
         }
     }
 
+    /// Starts only the target named by a copied update operation and verifies
+    /// exact package health plus caller-selected key/value equality probes.
+    public func startAndVerifyUpdateTarget(operationID: UUID, probes: [ValkeyUpdateProbe]) throws -> ValkeyUpdateOperation {
+        lock.lock(); defer { lock.unlock() }
+        guard !probes.isEmpty, Set(probes.map(\.key)).count == probes.count else {
+            throw ValkeyServiceError.updateSourceUnavailable("at least one unique caller-selected key/value probe is required")
+        }
+        guard let operation = try repository.valkeyUpdate(id: operationID), operation.phase == .dataCopied,
+              let bundleDigest = operation.recoveryBundleSHA256, let copiedDigest = operation.copiedDataSHA256 else {
+            throw ValkeyServiceError.updateSourceUnavailable("the update target is not ready for explicit verification")
+        }
+        guard try repository.instance(operation.source.id) == operation.source,
+              try repository.instance(operation.target.id) == operation.target else {
+            throw ValkeyServiceError.updateSourceUnavailable("source or target identity changed after data copy")
+        }
+        let sourceReadiness = try backupReadiness(id: operation.source.id)
+        guard sourceReadiness.health == "stopped", sourceReadiness.record == operation.source else {
+            throw ValkeyServiceError.updateSourceUnavailable("source health is \(sourceReadiness.health); a stopped source is required")
+        }
+        let backup = try ServiceDataBackupStore.verify(URL(fileURLWithPath: operation.recoveryBundlePath, isDirectory: true))
+        guard backup.bundleSHA256 == bundleDigest, backup.manifest.instance == operation.source.id.name.value,
+              backup.manifest.packageIdentifier == operation.source.packageIdentifier else { throw ServiceDataBackupError.identityMismatch }
+        let targetData = URL(fileURLWithPath: operation.target.dataDirectory, isDirectory: true)
+        guard try ServiceDataBackupStore.digestTree(targetData) == copiedDigest,
+              copiedDigest == backup.dataTreeSHA256 else { throw ServiceDataBackupError.targetChanged }
+        let targetPort = operation.target.endpoint.portNumbers.first
+        guard portIsFree(targetPort) else { throw ValkeyServiceError.portConflict(targetPort) }
+        guard try repository.instances().allSatisfy({ $0.id == operation.source.id || $0.id == operation.target.id || $0.endpoint.portNumbers.first != targetPort }) else {
+            throw ValkeyServiceError.updateSourceUnavailable("the target port is claimed by another catalogued service")
+        }
+
+        var results = [ValkeyUpdateProbeResult]()
+        var recordedEvidence: Data?
+        var launchedTarget = false
+        do {
+            try startLocked(id: operation.target.id, updateOperationID: operation.id, onLaunch: { launchedTarget = true })
+            recordedEvidence = try Data(contentsOf: instancePaths(operation.target.id).evidence)
+            let started = try ValkeyUpdateOperation(id: operation.id, source: operation.source, target: operation.target,
+                recoveryBundlePath: operation.recoveryBundlePath, recoveryBundleSHA256: bundleDigest,
+                copiedDataSHA256: copiedDigest, targetProcessEvidence: recordedEvidence,
+                phase: .targetStarted, createdAt: operation.createdAt)
+            try repository.advanceValkeyUpdate(started, expectedPhase: .dataCopied)
+            let package = try validatedPackage(for: operation.target.packageIdentifier)
+            let cli = package.appendingPathComponent("bin/valkey-cli")
+            let script = "local v=redis.call('GET',KEYS[1]); if v==ARGV[1] then return '1' else return '0' end"
+            for probe in probes {
+                let result = try run(cli, ["-h", "127.0.0.1", "-p", "\(targetPort)", "--raw", "EVAL", script, "1", probe.key, probe.expectedValue], timeout: 8)
+                let matched = result.status == 0 && result.output.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+                results.append(ValkeyUpdateProbeResult(key: probe.key, matched: matched))
+                guard matched else { throw ValkeyServiceError.updateSourceUnavailable("caller-selected Valkey data probe failed for key \(probe.key)") }
+            }
+            let verified = try ValkeyUpdateOperation(id: operation.id, source: operation.source, target: operation.target,
+                recoveryBundlePath: operation.recoveryBundlePath, recoveryBundleSHA256: bundleDigest,
+                copiedDataSHA256: copiedDigest, targetProcessEvidence: recordedEvidence,
+                probeResults: results, phase: .verified, createdAt: operation.createdAt)
+            try repository.advanceValkeyUpdate(verified, expectedPhase: .targetStarted)
+            return verified
+        } catch {
+            var failure = String(describing: error)
+            let diskEvidence = try? Data(contentsOf: instancePaths(operation.target.id).evidence)
+            if launchedTarget {
+                do { try stopUpdateProcessIfOwned(operation.target.id) }
+                catch { failure += "; verified target process could not be stopped: \(error)" }
+            }
+            let current = try? repository.valkeyUpdate(id: operation.id)
+            let evidence = current?.targetProcessEvidence ?? recordedEvidence ?? diskEvidence
+            let failed = try ValkeyUpdateOperation(id: operation.id, source: operation.source, target: operation.target,
+                recoveryBundlePath: operation.recoveryBundlePath, recoveryBundleSHA256: bundleDigest,
+                copiedDataSHA256: copiedDigest, targetProcessEvidence: evidence, probeResults: results,
+                phase: .recoveryRequired, failure: failure, createdAt: operation.createdAt)
+            try? repository.advanceValkeyUpdate(failed, expectedPhase: current?.phase ?? .dataCopied)
+            throw error
+        }
+    }
+
     public func start(id: ServiceInstanceID) throws {
         lock.lock(); defer { lock.unlock() }
+        try startLocked(id: id, updateOperationID: nil)
+    }
+
+    private func startLocked(id: ServiceInstanceID, updateOperationID: UUID?, onLaunch: (() -> Void)? = nil) throws {
         guard let record = try repository.instance(id) else { throw ValkeyServiceError.missingInstance }
-        guard try !updateOperationTouches(id) else { throw ValkeyServiceError.updateSourceUnavailable("an unfinished update operation must be explicitly resumed or resolved before start") }
-        if let status = try? self.status(id: id), status.health == "healthy" { return }
+        if let update = try pendingUpdateTouching(id), update.id != updateOperationID {
+            throw ValkeyServiceError.updateSourceUnavailable("an unfinished update operation must be explicitly resumed or resolved before start")
+        }
+        if let status = try? statusLocked(id: id, permittingUpdateOperationID: updateOperationID), status.health == "healthy" { return }
         if let evidence = readEvidence(id), processExists(evidence.pid) { throw ValkeyServiceError.processIdentityMismatch }
         guard dataDirectoryIsReady(record, id: id) else { throw ValkeyServiceError.invalidDataDirectory }
         guard !hasSnapshotWithoutAppendOnlyManifest(id) else { throw ValkeyServiceError.recoveryRequired }
@@ -283,6 +370,7 @@ public final class ValkeyServiceModule: @unchecked Sendable {
         server.standardOutput = log; server.standardError = log
         try server.run()
         let pid = server.processIdentifier
+        onLaunch?()
         let identityDeadline = Date().addingTimeInterval(5)
         var identity: (startedAt: String, executable: String, command: String)?
         while Date() < identityDeadline {
@@ -306,7 +394,8 @@ public final class ValkeyServiceModule: @unchecked Sendable {
         let deadline = Date().addingTimeInterval(15)
         var lastStatus: ValkeyServiceStatus?
         while Date() < deadline {
-            lastStatus = try status(id: id)
+            do { lastStatus = try statusLocked(id: id, permittingUpdateOperationID: updateOperationID) }
+            catch { throw ValkeyServiceError.processFailure("Valkey health observation failed: \(error); process evidence was retained.") }
             if lastStatus?.health == "healthy" { return }
             usleep(100_000)
         }
@@ -330,6 +419,22 @@ public final class ValkeyServiceModule: @unchecked Sendable {
         let deadline = Date().addingTimeInterval(shutdownTimeout)
         while Date() < deadline && processExists(evidence.pid) { usleep(50_000) }
         guard !processExists(evidence.pid) else { throw ValkeyServiceError.processFailure("Valkey did not stop before the deadline; process evidence and data were retained.") }
+        ownedProcesses.removeValue(forKey: id.name.value)
+        try? manager.removeItem(at: instancePaths(id).evidence)
+    }
+
+    private func stopUpdateProcessIfOwned(_ id: ServiceInstanceID) throws {
+        guard let record = try repository.instance(id), let evidence = readEvidence(id) else { return }
+        guard processExists(evidence.pid) else {
+            try? manager.removeItem(at: instancePaths(id).evidence)
+            ownedProcesses.removeValue(forKey: id.name.value)
+            return
+        }
+        guard processMatches(evidence, record: record) else { throw ValkeyServiceError.processIdentityMismatch }
+        guard kill(evidence.pid, SIGTERM) == 0 || errno == ESRCH else { throw ValkeyServiceError.processFailure("Verified Valkey update target could not be signalled; evidence and data were retained.") }
+        let deadline = Date().addingTimeInterval(shutdownTimeout)
+        while Date() < deadline && processExists(evidence.pid) { usleep(50_000) }
+        guard !processExists(evidence.pid) else { throw ValkeyServiceError.processFailure("Verified Valkey update target did not stop; evidence and data were retained.") }
         ownedProcesses.removeValue(forKey: id.name.value)
         try? manager.removeItem(at: instancePaths(id).evidence)
     }
@@ -387,8 +492,8 @@ public final class ValkeyServiceModule: @unchecked Sendable {
             guard root.lastPathComponent == identifier,
                   (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true else { throw ValkeyServiceError.invalidPackage("package root must be the exact \(identifier) directory") }
             let observed = try? run(root.appendingPathComponent("bin/valkey-server"), ["--version"], timeout: 3)
-            let reportedVersions = (observed?.output ?? "").split(whereSeparator: { !$0.isNumber && $0 != "." })
-            guard observed?.status == 0, reportedVersions.contains(where: { String($0) == version }) else { throw ValkeyServiceError.invalidPackage("unexpected Valkey executable version for \(identifier)") }
+            let reportedTokens = (observed?.output ?? "").split(whereSeparator: \.isWhitespace)
+            guard observed?.status == 0, reportedTokens.contains("v=\(version)") else { throw ValkeyServiceError.invalidPackage("unexpected Valkey executable version for \(identifier)") }
             return root
         }
         throw ValkeyServiceError.unsupportedPackage
@@ -401,8 +506,12 @@ public final class ValkeyServiceModule: @unchecked Sendable {
         return version
     }
 
+    private func pendingUpdateTouching(_ id: ServiceInstanceID) throws -> ValkeyUpdateOperation? {
+        try repository.unfinishedValkeyUpdates().first { $0.source.id == id || $0.target.id == id }
+    }
+
     private func updateOperationTouches(_ id: ServiceInstanceID) throws -> Bool {
-        try repository.unfinishedValkeyUpdates().contains { $0.source.id == id || $0.target.id == id }
+        try pendingUpdateTouching(id) != nil
     }
 
     private func isExecutable(_ url: URL) -> Bool { manager.isExecutableFile(atPath: url.path) }
@@ -484,7 +593,8 @@ public final class ValkeyServiceModule: @unchecked Sendable {
               let identity = processIdentity(evidence.pid) else { return false }
         guard let package = try? validatedPackage(for: record.packageIdentifier) else { return false }
         let executable = package.appendingPathComponent("bin/valkey-server").path
-        return identity.startedAt == evidence.startedAt && identity.executable == evidence.executable && identity.executable == canonicalPath(executable)
+        return identity.startedAt == evidence.startedAt && identity.executable == evidence.executable
+            && identity.executable == canonicalPath(executable)
     }
     private func canonicalPath(_ path: String) -> String {
         guard let resolved = realpath(path, nil) else { return URL(fileURLWithPath: path).standardizedFileURL.path }

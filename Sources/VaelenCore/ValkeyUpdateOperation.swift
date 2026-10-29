@@ -15,6 +15,24 @@ public struct ValkeyUpdatePreparation: Equatable, Sendable {
     }
 }
 
+public struct ValkeyUpdateProbe: Equatable, Sendable {
+    public let key: String
+    public let expectedValue: String
+    public init(key: String, expectedValue: String) throws {
+        guard !key.isEmpty, key.utf8.count <= 1024,
+              !key.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              expectedValue.utf8.count <= 1_048_576,
+              !key.utf8.contains(0), !expectedValue.utf8.contains(0) else { throw SQLiteStateError.invalidRecord }
+        self.key = key; self.expectedValue = expectedValue
+    }
+}
+
+public struct ValkeyUpdateProbeResult: Codable, Equatable, Sendable {
+    public let key: String
+    public let matched: Bool
+    public init(key: String, matched: Bool) { self.key = key; self.matched = matched }
+}
+
 /// Durable journal for an explicit cross-version Valkey preparation. The source
 /// record remains authoritative until a separate, reviewed project rebind.
 public struct ValkeyUpdateOperation: Equatable, Sendable {
@@ -25,12 +43,13 @@ public struct ValkeyUpdateOperation: Equatable, Sendable {
     public let recoveryBundleSHA256: String?
     public let copiedDataSHA256: String?
     public let targetProcessEvidence: Data?
+    public let probeResults: [ValkeyUpdateProbeResult]
     public let phase: ValkeyUpdatePhase
     public let failure: String?
     public let createdAt: Date
     public let updatedAt: Date
 
-    public init(id: UUID = UUID(), source: ServiceInstanceRecord, target: ServiceInstanceRecord, recoveryBundlePath: String, recoveryBundleSHA256: String? = nil, copiedDataSHA256: String? = nil, targetProcessEvidence: Data? = nil, phase: ValkeyUpdatePhase = .prepared, failure: String? = nil, createdAt: Date = Date(), updatedAt: Date = Date()) throws {
+    public init(id: UUID = UUID(), source: ServiceInstanceRecord, target: ServiceInstanceRecord, recoveryBundlePath: String, recoveryBundleSHA256: String? = nil, copiedDataSHA256: String? = nil, targetProcessEvidence: Data? = nil, probeResults: [ValkeyUpdateProbeResult] = [], phase: ValkeyUpdatePhase = .prepared, failure: String? = nil, createdAt: Date = Date(), updatedAt: Date = Date()) throws {
         let bundle = URL(fileURLWithPath: recoveryBundlePath).standardizedFileURL.path
         guard source.id.kind == .valkey, target.id.kind == .valkey,
               source.id != target.id, source.id.name != target.id.name,
@@ -43,10 +62,12 @@ public struct ValkeyUpdateOperation: Equatable, Sendable {
               (!([.backupReady, .targetCreated, .dataCopied, .targetStarted, .verified].contains(phase)) || recoveryBundleSHA256 != nil),
               (!([.dataCopied, .targetStarted, .verified].contains(phase)) || copiedDataSHA256 != nil),
               (!([.targetStarted, .verified].contains(phase)) || targetProcessEvidence != nil),
-              (![.failed, .recoveryRequired].contains(phase) || !(failure ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) else { throw SQLiteStateError.invalidRecord }
+              (![.failed, .recoveryRequired].contains(phase) || !(failure ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
+              Set(probeResults.map(\.key)).count == probeResults.count,
+              phase != .verified || (!probeResults.isEmpty && probeResults.allSatisfy(\.matched)) else { throw SQLiteStateError.invalidRecord }
         self.id = id; self.source = source; self.target = target; self.recoveryBundlePath = bundle
         self.recoveryBundleSHA256 = recoveryBundleSHA256; self.copiedDataSHA256 = copiedDataSHA256
-        self.targetProcessEvidence = targetProcessEvidence; self.phase = phase; self.failure = failure
+        self.targetProcessEvidence = targetProcessEvidence; self.probeResults = probeResults; self.phase = phase; self.failure = failure
         self.createdAt = createdAt; self.updatedAt = updatedAt
     }
 
@@ -86,6 +107,7 @@ private struct ValkeyUpdatePayload: Codable {
     let recoveryBundleSHA256: String?
     let copiedDataSHA256: String?
     let targetProcessEvidence: Data?
+    let probeResults: [ValkeyUpdateProbeResult]?
     let phase: ValkeyUpdatePhase
     let failure: String?
     let createdAt: Date
@@ -95,11 +117,12 @@ private struct ValkeyUpdatePayload: Codable {
         id = operation.id; source = Instance(operation.source); target = Instance(operation.target)
         recoveryBundlePath = operation.recoveryBundlePath; recoveryBundleSHA256 = operation.recoveryBundleSHA256
         copiedDataSHA256 = operation.copiedDataSHA256; targetProcessEvidence = operation.targetProcessEvidence
+        probeResults = operation.probeResults.isEmpty ? nil : operation.probeResults
         phase = operation.phase; failure = operation.failure; createdAt = operation.createdAt; updatedAt = operation.updatedAt
     }
 
     func operation() throws -> ValkeyUpdateOperation {
-        return try ValkeyUpdateOperation(id: id, source: source.record(), target: target.record(), recoveryBundlePath: recoveryBundlePath, recoveryBundleSHA256: recoveryBundleSHA256, copiedDataSHA256: copiedDataSHA256, targetProcessEvidence: targetProcessEvidence, phase: phase, failure: failure, createdAt: createdAt, updatedAt: updatedAt)
+        return try ValkeyUpdateOperation(id: id, source: source.record(), target: target.record(), recoveryBundlePath: recoveryBundlePath, recoveryBundleSHA256: recoveryBundleSHA256, copiedDataSHA256: copiedDataSHA256, targetProcessEvidence: targetProcessEvidence, probeResults: probeResults ?? [], phase: phase, failure: failure, createdAt: createdAt, updatedAt: updatedAt)
     }
 
     func data() throws -> Data {
@@ -114,7 +137,8 @@ public extension ServiceInstanceRepository {
     /// atomically with insertion.
     func beginValkeyUpdate(_ operation: ValkeyUpdateOperation) throws {
         guard operation.phase == .prepared, operation.recoveryBundleSHA256 == nil,
-              operation.copiedDataSHA256 == nil, operation.targetProcessEvidence == nil else { throw SQLiteStateError.invalidRecord }
+              operation.copiedDataSHA256 == nil, operation.targetProcessEvidence == nil,
+              operation.probeResults.isEmpty else { throw SQLiteStateError.invalidRecord }
         try store.transaction {
             guard try instance(operation.source.id) == operation.source,
                   try instance(operation.target.id) == nil else { throw SQLiteStateError.invalidRecord }
@@ -147,6 +171,7 @@ public extension ServiceInstanceRepository {
                   current.recoveryBundleSHA256 == nil || current.recoveryBundleSHA256 == operation.recoveryBundleSHA256,
                   current.copiedDataSHA256 == nil || current.copiedDataSHA256 == operation.copiedDataSHA256,
                   current.targetProcessEvidence == nil || current.targetProcessEvidence == operation.targetProcessEvidence,
+                  current.probeResults.isEmpty || current.probeResults == operation.probeResults,
                   operation.updatedAt >= current.updatedAt else { throw SQLiteStateError.invalidRecord }
             let payload = try ValkeyUpdatePayload(operation).data()
             try store.execute("UPDATE valkey_update_operations SET phase=?,payload=? WHERE operation_id=? AND phase=?", bind: { statement in
