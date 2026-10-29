@@ -21,6 +21,138 @@ final class ValkeyServiceLifecycleTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: layout.valkeyInstancesDirectoryURL.appendingPathComponent("cache").path))
     }
 
+    func testPrepareUpdateRefusesRecoveryRequiredSourceBeforeJournalOrBundle() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-valkey-update-recovery-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        let repository = ServiceInstanceRepository(store: try SQLiteStateStore(databaseURL: layout.databaseURL))
+        let sourceID = ServiceInstanceID(kind: .valkey, name: try ProjectInstanceName("source"))
+        let data = layout.valkeyInstancesDirectoryURL.appendingPathComponent("source/data", isDirectory: true)
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        let rdb = Data("preserve the recovery candidate".utf8)
+        try rdb.write(to: data.appendingPathComponent("dump.rdb"))
+        let source = try ServiceInstanceRecord(id: sourceID, packageIdentifier: ValkeyServiceModule.packageIdentifier, endpoint: .valkey(port: try ValkeyServiceModule.availableLoopbackPort()), dataDirectory: data.path)
+        try repository.saveManuallyClaimedInstance(source)
+        let module = ValkeyServiceModule(layout: layout, repository: repository)
+        let bundleParent = root.appendingPathComponent("backups", isDirectory: true)
+        try FileManager.default.createDirectory(at: bundleParent, withIntermediateDirectories: true)
+        let bundle = bundleParent.appendingPathComponent("source.bundle", isDirectory: true)
+
+        XCTAssertThrowsError(try module.prepareUpdate(sourceID: sourceID, targetID: .init(kind: .valkey, name: try ProjectInstanceName("target")), targetPackageIdentifier: "valkey-9.1.3", targetPort: try ValkeyServiceModule.availableLoopbackPort(), recoveryBundleURL: bundle))
+
+        XCTAssertEqual(try Data(contentsOf: data.appendingPathComponent("dump.rdb")), rdb)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: bundle.path))
+        XCTAssertTrue(try repository.unfinishedValkeyUpdates().isEmpty)
+        XCTAssertEqual(try repository.instance(sourceID), source)
+        XCTAssertTrue(try repository.isManuallyClaimed(sourceID))
+    }
+
+    func testPrepareUpdateRejectsTargetPackageWithOnlyVersionSubstringMatch() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-valkey-update-package-version-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        let packageRoot = root.appendingPathComponent("packages/valkey-9.1.2", isDirectory: true)
+        try createPackageStandIn(at: packageRoot, version: "9.1.2")
+        try createPackageStandIn(at: layout.valkeyPackagesDirectoryURL.appendingPathComponent("valkey-9.1.3", isDirectory: true), version: "9.1.30")
+        let repository = ServiceInstanceRepository(store: try SQLiteStateStore(databaseURL: layout.databaseURL))
+        let sourceID = ServiceInstanceID(kind: .valkey, name: try ProjectInstanceName("source"))
+        let data = layout.valkeyInstancesDirectoryURL.appendingPathComponent("source/data", isDirectory: true)
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        let source = try ServiceInstanceRecord(id: sourceID, packageIdentifier: "valkey-9.1.2", endpoint: .valkey(port: try ValkeyServiceModule.availableLoopbackPort()), dataDirectory: data.path)
+        try repository.saveManuallyClaimedInstance(source)
+        let bundleParent = root.appendingPathComponent("backups", isDirectory: true)
+        try FileManager.default.createDirectory(at: bundleParent, withIntermediateDirectories: true)
+        let bundle = bundleParent.appendingPathComponent("source.bundle", isDirectory: true)
+        let module = ValkeyServiceModule(layout: layout, repository: repository, packageRoot: packageRoot)
+
+        XCTAssertThrowsError(try module.prepareUpdate(sourceID: sourceID, targetID: .init(kind: .valkey, name: try ProjectInstanceName("target")), targetPackageIdentifier: "valkey-9.1.3", targetPort: try ValkeyServiceModule.availableLoopbackPort(), recoveryBundleURL: bundle))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: bundle.path))
+        XCTAssertTrue(try repository.unfinishedValkeyUpdates().isEmpty)
+    }
+
+    func testPrepareUpdateCreatesVerifiedRecoveryBundleAndLeavesSourceAndClaimsUnchanged() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-valkey-update-preparation-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        let packageRoot: URL
+        if let packagePath = ProcessInfo.processInfo.environment["VAELEN_TEST_VALKEY_PACKAGE_ROOT"] {
+            packageRoot = URL(fileURLWithPath: packagePath, isDirectory: true)
+        } else {
+            packageRoot = root.appendingPathComponent("packages/valkey-9.1.2", isDirectory: true)
+            try createPackageStandIn(at: packageRoot, version: "9.1.2")
+        }
+        let store = try SQLiteStateStore(databaseURL: layout.databaseURL)
+        let repository = ServiceInstanceRepository(store: store)
+        let sourceID = ServiceInstanceID(kind: .valkey, name: try ProjectInstanceName("source"))
+        let data = layout.valkeyInstancesDirectoryURL.appendingPathComponent("source/data", isDirectory: true)
+        let appendOnly = data.appendingPathComponent("appendonlydir", isDirectory: true)
+        try FileManager.default.createDirectory(at: appendOnly, withIntermediateDirectories: true)
+        let rdb = Data("rdb recovery copy".utf8)
+        let aof = Data("aof recovery copy".utf8)
+        try rdb.write(to: data.appendingPathComponent("dump.rdb"))
+        try Data("appendonly.aof.1.incr.aof\n".utf8).write(to: appendOnly.appendingPathComponent("appendonly.aof.manifest"))
+        try aof.write(to: appendOnly.appendingPathComponent("appendonly.aof.1.incr.aof"))
+        let source = try ServiceInstanceRecord(id: sourceID, packageIdentifier: ValkeyServiceModule.packageIdentifier, endpoint: .valkey(port: try ValkeyServiceModule.availableLoopbackPort()), dataDirectory: data.path)
+        try repository.saveManuallyClaimedInstance(source)
+        let projectDirectory = root.appendingPathComponent("project", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectDirectory, withIntermediateDirectories: true)
+        guard let projectID = try await ProjectRegistry(store: store).link(path: projectDirectory).id else { return XCTFail("linked project lacks an id") }
+        let binding = try ProjectServiceBinding(alias: ProjectBindingAlias("cache"), kind: .valkey, instance: sourceID.name, version: source.packageIdentifier)
+        try repository.replaceProjectClaims([binding], for: projectID)
+        let originalClaims = try repository.claims(for: sourceID)
+        let originalDataDigest = try ServiceDataBackupStore.digestTree(data)
+        let bundleParent = root.appendingPathComponent("backups", isDirectory: true)
+        try FileManager.default.createDirectory(at: bundleParent, withIntermediateDirectories: true)
+        let bundle = bundleParent.appendingPathComponent("source-v1.bundle", isDirectory: true)
+        let targetPackage = layout.valkeyPackagesDirectoryURL.appendingPathComponent("valkey-9.1.3", isDirectory: true)
+        try createPackageStandIn(at: targetPackage, version: "9.1.3")
+        let module = ValkeyServiceModule(layout: layout, repository: repository, packageRoot: packageRoot)
+        let targetID = ServiceInstanceID(kind: .valkey, name: try ProjectInstanceName("source-v2"))
+        let targetPort = try ValkeyServiceModule.availableLoopbackPort()
+
+        let prepared = try module.prepareUpdate(sourceID: sourceID, targetID: targetID, targetPackageIdentifier: "valkey-9.1.3", targetPort: targetPort, recoveryBundleURL: bundle)
+
+        XCTAssertEqual(prepared.operation.phase, .backupReady)
+        XCTAssertEqual(prepared.operation.source, source)
+        XCTAssertEqual(prepared.operation.target.id, targetID)
+        XCTAssertEqual(prepared.operation.target.packageIdentifier, "valkey-9.1.3")
+        XCTAssertEqual(prepared.operation.recoveryBundleSHA256, prepared.recoveryBundle.bundleSHA256)
+        XCTAssertEqual(prepared.recoveryBundle.manifest.engine, "valkey")
+        XCTAssertEqual(prepared.recoveryBundle.manifest.instance, sourceID.name.value)
+        XCTAssertEqual(prepared.recoveryBundle.manifest.packageIdentifier, source.packageIdentifier)
+        XCTAssertEqual(Set(prepared.sourceClaims), Set(originalClaims))
+        XCTAssertEqual(try repository.claims(for: sourceID), originalClaims)
+        XCTAssertEqual(try repository.instance(sourceID), source)
+        XCTAssertNil(try repository.instance(targetID), "preparing the source backup must not materialize or claim the target")
+        XCTAssertEqual(try ServiceDataBackupStore.inspect(bundle), prepared.recoveryBundle)
+        XCTAssertEqual(try ServiceDataBackupStore.digestTree(data), originalDataDigest)
+        XCTAssertEqual(try Data(contentsOf: data.appendingPathComponent("dump.rdb")), rdb)
+        XCTAssertEqual(try Data(contentsOf: appendOnly.appendingPathComponent("appendonly.aof.1.incr.aof")), aof)
+
+        let conflictingID = ServiceInstanceID(kind: .postgresql, name: try ProjectInstanceName("port-owner"))
+        let conflicting = try ServiceInstanceRecord(id: conflictingID, packageIdentifier: "postgresql-18.6",
+            endpoint: .postgresql(port: targetPort), dataDirectory: root.appendingPathComponent("port-owner-data").path)
+        try repository.saveInstance(conflicting)
+        XCTAssertThrowsError(try module.materializeUpdateTarget(operationID: prepared.operation.id))
+        XCTAssertEqual(try repository.valkeyUpdate(id: prepared.operation.id)?.phase, .backupReady)
+        try repository.removeStoppedInstance(conflictingID)
+
+        let copied = try module.materializeUpdateTarget(operationID: prepared.operation.id)
+        let targetData = URL(fileURLWithPath: copied.target.dataDirectory, isDirectory: true)
+        XCTAssertEqual(copied.phase, .dataCopied)
+        XCTAssertEqual(copied.copiedDataSHA256, originalDataDigest)
+        XCTAssertEqual(try repository.instance(targetID), copied.target)
+        XCTAssertTrue(try repository.claims(for: targetID).isEmpty)
+        XCTAssertEqual(try ServiceDataBackupStore.digestTree(targetData), originalDataDigest)
+        XCTAssertEqual(try Data(contentsOf: targetData.appendingPathComponent("dump.rdb")), rdb)
+        XCTAssertEqual(try repository.instance(sourceID), source)
+        XCTAssertEqual(try ServiceDataBackupStore.digestTree(data), originalDataDigest)
+        XCTAssertEqual(try repository.valkeyUpdate(id: copied.id), copied)
+        XCTAssertEqual(try module.status(id: targetID).health, "update-in-progress")
+        XCTAssertThrowsError(try module.start(id: targetID))
+        XCTAssertThrowsError(try module.remove(id: targetID))
+    }
+
     func testMissingDataDirectoryIsBlockedAndStartDoesNotCreateRuntimeFiles() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-valkey-missing-data-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -183,6 +315,17 @@ final class ValkeyServiceLifecycleTests: XCTestCase {
         XCTAssertFalse(try repository.isManuallyClaimed(id))
         XCTAssertTrue(FileManager.default.fileExists(atPath: dataDirectory.path))
         XCTAssertEqual(try Data(contentsOf: marker), Data("preserve".utf8))
+    }
+
+    private func createPackageStandIn(at root: URL, version: String) throws {
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let server = bin.appendingPathComponent("valkey-server")
+        let cli = bin.appendingPathComponent("valkey-cli")
+        try Data("#!/bin/sh\necho 'Valkey server v=\(version)'\n".utf8).write(to: server)
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: cli)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: server.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
     }
 
     private final class LoopbackListener {

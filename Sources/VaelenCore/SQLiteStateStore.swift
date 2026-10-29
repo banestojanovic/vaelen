@@ -9,7 +9,7 @@ public enum SQLiteStateError: Error, Equatable, Sendable {
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 public final class SQLiteStateStore: @unchecked Sendable {
-    public static let schemaVersion = 9
+    public static let schemaVersion = 10
     private var database: OpaquePointer?
     internal var databasePointer: OpaquePointer? { database }
 
@@ -137,6 +137,10 @@ public final class SQLiteStateStore: @unchecked Sendable {
                 try execute("CREATE TABLE project_service_claims (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, alias TEXT NOT NULL, kind TEXT NOT NULL, instance_name TEXT NOT NULL, version TEXT NULL, PRIMARY KEY(project_id, alias), FOREIGN KEY(kind, instance_name) REFERENCES service_instances(kind, name))")
                 try execute("CREATE TABLE manual_service_claims (kind TEXT NOT NULL, instance_name TEXT NOT NULL, PRIMARY KEY(kind, instance_name), FOREIGN KEY(kind, instance_name) REFERENCES service_instances(kind, name))")
                 try execute("PRAGMA user_version = 9")
+            }
+            if version <= 9 {
+                try execute("CREATE TABLE valkey_update_operations (operation_id TEXT PRIMARY KEY NOT NULL, source_name TEXT NOT NULL, target_name TEXT NOT NULL, phase TEXT NOT NULL CHECK (phase IN ('prepared','backupReady','targetCreated','dataCopied','targetStarted','verified','failed','recoveryRequired')), payload BLOB NOT NULL, CHECK (source_name <> target_name))")
+                try execute("PRAGMA user_version = 10")
             }
             try execute("COMMIT")
         } catch { try? execute("ROLLBACK"); throw error }

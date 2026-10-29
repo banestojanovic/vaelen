@@ -133,7 +133,7 @@ public struct ModuleOwnedServiceSnapshot: Equatable, Sendable {
 }
 
 public final class ServiceInstanceRepository: @unchecked Sendable {
-    private let store: SQLiteStateStore
+    let store: SQLiteStateStore
 
     public init(store: SQLiteStateStore) { self.store = store }
 
@@ -144,6 +144,32 @@ public final class ServiceInstanceRepository: @unchecked Sendable {
                 guard existing == record else { throw SQLiteStateError.invalidRecord }
                 return
             }
+            try store.execute("INSERT INTO service_instances (kind,name,package_identifier,endpoint_kind,endpoint_port1,endpoint_port2,data_directory) VALUES (?,?,?,?,?,?,?)", bind: { statement in
+                store.bind(record.id.kind.rawValue, to: statement, index: 1)
+                store.bind(record.id.name.value, to: statement, index: 2)
+                store.bind(record.packageIdentifier, to: statement, index: 3)
+                store.bind(endpoint.0, to: statement, index: 4)
+                sqlite3_bind_int(statement, 5, Int32(endpoint.1))
+                if let second = endpoint.2 { sqlite3_bind_int(statement, 6, Int32(second)) }
+                store.bind(record.dataDirectory, to: statement, index: 7)
+            })
+        }
+    }
+
+    /// Publishes a staged service instance only when its endpoint is still
+    /// unowned. The check and insert share a write transaction so concurrent
+    /// catalog writers cannot claim the same port between validation and save.
+    func saveUpdateTarget(_ record: ServiceInstanceRecord) throws {
+        guard record.id.kind == .valkey else { throw SQLiteStateError.invalidRecord }
+        let endpoint = record.endpoint.storage
+        try store.transaction {
+            guard try instance(record.id) == nil else { throw SQLiteStateError.invalidRecord }
+            var occupied = false
+            try store.query("SELECT 1 FROM service_instances WHERE endpoint_port1=? OR endpoint_port2=? LIMIT 1", bind: { statement in
+                sqlite3_bind_int(statement, 1, Int32(endpoint.1))
+                sqlite3_bind_int(statement, 2, Int32(endpoint.1))
+            }) { _ in occupied = true }
+            guard !occupied else { throw SQLiteStateError.invalidRecord }
             try store.execute("INSERT INTO service_instances (kind,name,package_identifier,endpoint_kind,endpoint_port1,endpoint_port2,data_directory) VALUES (?,?,?,?,?,?,?)", bind: { statement in
                 store.bind(record.id.kind.rawValue, to: statement, index: 1)
                 store.bind(record.id.name.value, to: statement, index: 2)
