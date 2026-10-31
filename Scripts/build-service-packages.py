@@ -191,8 +191,9 @@ def package_record(package_id: str, archive: pathlib.Path, payload: pathlib.Path
 
 
 def make_manifest(packages: list[dict]) -> dict:
+    repeatability = {"postgresql-18.6": "verified", "valkey-9.1.2": "verified"}
     return {"schema_version": 1, "platform": "macos", "architecture": "arm64", "minimum_macos": "14.0", "packages": packages,
-            "same_host_repeatability": {"postgresql": "verified", "valkey": "verified"},
+            "same_host_repeatability": repeatability,
             "release_gates": {"license_review": "open", "upstream_authenticity_review": "open", "signing_notarization": "open", "macos_14_execution": "open"}}
 
 
@@ -205,6 +206,10 @@ def verify_directory(directory: pathlib.Path) -> None:
     package_ids = [p.get("id") for p in package_rows]
     if manifest.get("schema_version") != 1 or len(package_rows) != 2 or set(package_ids) != {"postgresql-18.6", "valkey-9.1.2"} or len(set(package_ids)) != len(package_ids):
         raise ValueError("unsupported or incomplete package manifest")
+    repeatability = manifest.get("same_host_repeatability")
+    repeatability_ids = {"postgresql-18.6", "valkey-9.1.2"}
+    if not isinstance(repeatability, dict) or set(repeatability) != repeatability_ids or any(value not in {"verified", "not-established"} for value in repeatability.values()):
+        raise ValueError("unexpected package repeatability claims")
     with tempfile.TemporaryDirectory(prefix="vaelen-package-verify-") as temp:
         for package in manifest["packages"]:
             archive = directory / package["archive"]
@@ -320,6 +325,9 @@ def smoke_package(package: pathlib.Path, package_id: str, scratch: pathlib.Path,
             match = re.search(r"(?m)^process_id:(\d+)$", info)
             if match is None or int(match.group(1)) != server.pid:
                 raise RuntimeError("Valkey listener process_id does not match the launched server")
+            expected_version = package_id.removeprefix("valkey-")
+            if not re.search(rf"(?m)^valkey_version:{re.escape(expected_version)}$", info):
+                raise RuntimeError(f"Valkey listener version does not match {expected_version}")
             if run_output([str(client), "-h", "127.0.0.1", "-p", port, "PING"], scratch, env, log) != "PONG": raise ValueError("Valkey PING failed")
             if run_output([str(client), "-h", "127.0.0.1", "-p", port, "SET", "vaelen", "persisted"], scratch, env, log) != "OK": raise ValueError("Valkey SET failed")
             if run_output([str(client), "-h", "127.0.0.1", "-p", port, "GET", "vaelen"], scratch, env, log) != "persisted": raise ValueError("Valkey GET failed")
@@ -478,6 +486,16 @@ def copy_selected(source: pathlib.Path, target: pathlib.Path, include: list[str]
         path.unlink()
 
 
+def notice_inputs(package_id: str, source: pathlib.Path, pg_source: pathlib.Path, icu_source: pathlib.Path):
+    if package_id.startswith("postgres"):
+        return [
+            ("postgresql", pg_source, "COPYRIGHT"),
+            ("postgresql", pg_source, "src/backend/regex/COPYRIGHT", "regex-COPYRIGHT"),
+            ("icu", icu_source, "LICENSE"),
+        ]
+    return [("valkey", source, "COPYING"), ("libvalkey", source, "deps/libvalkey/COPYING"), ("linenoise", source, "deps/linenoise/linenoise.c"), ("lua", source, "deps/lua/COPYRIGHT"), ("fast_float", source, "deps/fast_float/ffc.h"), ("fpconv", source, "deps/fpconv/LICENSE.txt"), ("hdr_histogram", source, "deps/hdr_histogram/COPYING.txt"), ("hdr_histogram", source, "deps/hdr_histogram/LICENSE.txt")]
+
+
 def notice(source: pathlib.Path, root: pathlib.Path, component: str, filename: str, dest_name: str | None = None) -> dict:
     path = source / filename
     if not path.is_file():
@@ -487,6 +505,73 @@ def notice(source: pathlib.Path, root: pathlib.Path, component: str, filename: s
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(path, out)
     return {"component": component, "source_path": filename, "package_path": relative.as_posix(), "sha256": digest(out)}
+
+
+def valkey_core_source_notices(source: pathlib.Path, root: pathlib.Path) -> dict:
+    """Reproduce copyright/license comments from the objects linked into Valkey's server and CLI."""
+    makefile = (source / "src/Makefile").read_text()
+    assignments = {}
+    lines = makefile.splitlines()
+    index = 0
+    while index < len(lines):
+        match = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\+?=)\s*(.*)$", lines[index])
+        index += 1
+        if not match:
+            continue
+        value = match.group(2)
+        while value.rstrip().endswith("\\") and index < len(lines):
+            value = value.rstrip()[:-1] + " " + lines[index].strip()
+            index += 1
+        assignments.setdefault(match.group(1), []).append(value)
+
+    def objects(variable: str, chain: tuple[str, ...] = ()) -> set[str]:
+        if variable in chain:
+            raise ValueError(f"Valkey object list contains a variable cycle: {variable}")
+        if variable not in assignments:
+            raise ValueError(f"Valkey object list references an undefined variable: {variable}")
+        values = "\n".join(value.split("#", 1)[0] for value in assignments[variable])
+        found = set(re.findall(r"(?<![\w./-])[\w./-]+\.o\b", values))
+        references = set(re.findall(r"\$\(([A-Za-z_][A-Za-z0-9_]*)\)", values))
+        for reference in references:
+            found |= objects(reference, chain + (variable,))
+        if not found:
+            raise ValueError(f"Valkey object list is empty: {variable}")
+        return found
+
+    linked_objects = objects("ENGINE_SERVER_OBJ") | objects("ENGINE_CLI_OBJ")
+    source_paths = sorted({(source / "src" / (obj[:-2] + ".c")).resolve() for obj in linked_objects})
+    root_resolved = source.resolve()
+    if any(root_resolved not in path.parents or not path.is_file() for path in source_paths):
+        raise ValueError("Valkey linked object has no source file")
+
+    notices = {}
+    notice_marker = re.compile(
+        r"\bCopyright\s*(?:\(C\)|\(c\)|:|\d|©)|"
+        r"\blicen[cs]e\b|SPDX-License-Identifier|Redistribution and use|"
+        r"Permission is hereby granted|All rights reserved|"
+        r"This software is provided|public domain|licensed under",
+        re.I,
+    )
+    for path in source_paths:
+        text = path.read_text(errors="replace")
+        for block in re.findall(r"/\*.*?\*/", text, re.S):
+            if notice_marker.search(block):
+                notices.setdefault(block.strip(), set()).add(path.relative_to(root_resolved).as_posix())
+        # Some upstream C files use line-comment headers instead of block comments.
+        for block in re.findall(r"(?m)(?:(?:^[ \t]*//[^\n]*(?:\n|$))+)", text):
+            if notice_marker.search(block):
+                notices.setdefault(block.strip(), set()).add(path.relative_to(root_resolved).as_posix())
+    if not notices:
+        raise ValueError("no Valkey linked-source copyright notices were found")
+
+    sections = ["Valkey core source attributions", "", "Copyright and license comment blocks reproduced verbatim from source files linked into valkey-server and valkey-cli.", ""]
+    for block, paths in sorted(notices.items(), key=lambda item: item[0]):
+        sections.extend(["Source files: " + ", ".join(sorted(paths)), block, ""])
+    relative = pathlib.Path("notices/valkey/core-source-attributions.txt")
+    output = root / relative
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text("\n".join(sections), encoding="utf-8")
+    return {"component": "valkey-core", "source_path": "src/Makefile object lists and linked C source comments", "package_path": relative.as_posix(), "sha256": digest(output)}
 
 
 def build(args) -> None:
@@ -511,7 +596,8 @@ def build(args) -> None:
             if len(roots) != 1 or not roots[0].is_dir():
                 raise ValueError(f"source archive has unexpected root: {name}")
             source_roots[name] = roots[0]
-        pg_src, icu_src, vk_src = source_roots["postgresql"], source_roots["icu"], source_roots["valkey"]
+        pg_src, icu_src = source_roots["postgresql"], source_roots["icu"]
+        valkey_sources = {"valkey-9.1.2": source_roots["valkey"]}
         icu_build, icu_install = work / "icu-build", work / "icu-install"
         icu_build.mkdir()
         run([str(icu_src / "source/runConfigureICU"), "MacOSX", "--prefix=" + str(icu_install), "--disable-samples", "--disable-tests", "--enable-static", "--disable-shared", "--with-data-packaging=static"], icu_src, env, work / "build.log")
@@ -529,12 +615,12 @@ def build(args) -> None:
         run(["/usr/bin/make", "-j4"], pg_build, pg_env, work / "build.log")
         run(["/usr/bin/make", "install", "DESTDIR=" + str(pg_dest)], pg_build, pg_env, work / "build.log")
         pg_install = pg_dest / pg_prefix.lstrip("/")
-        vk_build = vk_src
-        run(["/usr/bin/make", "-j4", "MALLOC=libc", "BUILD_TLS=no", "DEBUG="], vk_build, env, work / "build.log")
+        for vk_build in valkey_sources.values():
+            run(["/usr/bin/make", "-j4", "MALLOC=libc", "BUILD_TLS=no", "DEBUG="], vk_build, env, work / "build.log")
         packages = []
-        for package_id, source, install, paths, notices in [
-            ("postgresql-18.6", pg_src, pg_install, ["bin", "lib", "share"], [("postgresql", pg_src, "COPYRIGHT"), ("icu", icu_src, "LICENSE")]),
-            ("valkey-9.1.2", vk_src, vk_src, [], [("valkey", vk_src, "COPYING"), ("libvalkey", vk_src, "deps/libvalkey/COPYING"), ("linenoise", vk_src, "deps/linenoise/linenoise.c"), ("lua", vk_src, "deps/lua/COPYRIGHT"), ("fast_float", vk_src, "deps/fast_float/ffc.h"), ("fpconv", vk_src, "deps/fpconv/LICENSE.txt"), ("hdr_histogram", vk_src, "deps/hdr_histogram/COPYING.txt"), ("hdr_histogram", vk_src, "deps/hdr_histogram/LICENSE.txt")])]:
+        package_sources = [("postgresql-18.6", pg_src, pg_install)] + [(package_id, source, source) for package_id, source in valkey_sources.items()]
+        for package_id, source, install in package_sources:
+            notices = notice_inputs(package_id, source, pg_src, icu_src)
             payload = work / "payload" / package_id
             if package_id.startswith("postgres"):
                 (payload / "bin").mkdir(parents=True)
@@ -546,9 +632,14 @@ def build(args) -> None:
             else:
                 for name in ("valkey-server", "valkey-cli", "valkey-check-aof", "valkey-check-rdb"):
                     (payload / "bin").mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(vk_build / "src" / name, payload / "bin" / name)
+                    shutil.copy2(source / "src" / name, payload / "bin" / name)
                 # Valkey server's Lua sources are embedded; no external runtime data is needed.
-            notice_records = [notice(notice_source, payload, component, path) for component, notice_source, path in notices]
+            notice_records = []
+            for item in notices:
+                component, notice_source, path, *destination = item
+                notice_records.append(notice(notice_source, payload, component, path, destination[0] if destination else None))
+            if package_id.startswith("valkey-"):
+                notice_records.append(valkey_core_source_notices(source, payload))
             relocate_macho(payload)
             audit_macho(payload, [str(work)])
             archive_name = package_id + "-macos14-arm64.tar.gz"
@@ -560,8 +651,9 @@ def build(args) -> None:
                 extracted = extracted_root / package_id
                 audit_macho(extracted, [str(work)])
                 smoke_package(extracted, package_id, pathlib.Path(relocate_tmp), env, work / "smoke.log")
-            sources = [{"name": n, "version": PINS[n].version, "url": PINS[n].url, "sha256": PINS[n].sha256} for n in (("postgresql", "icu") if package_id.startswith("postgres") else ("valkey",))]
-            metadata = {"version": "18.6" if package_id.startswith("postgres") else "9.1.2", "sources": sources,
+            source_names = ("postgresql", "icu") if package_id.startswith("postgres") else ("valkey",)
+            sources = [{"name": n, "version": PINS[n].version, "url": PINS[n].url, "sha256": PINS[n].sha256, **({"release_commit": PINS[n].release_commit} if PINS[n].release_commit else {})} for n in source_names]
+            metadata = {"version": "18.6" if package_id.startswith("postgres") else package_id.removeprefix("valkey-"), "sources": sources,
                         "build": {"toolchain": {"sdk_version": sdk_version, "python": platform.python_version(), "clang": subprocess.check_output(["/usr/bin/clang", "--version"], text=True).splitlines()[0], "xcode": subprocess.check_output(["/usr/bin/xcodebuild", "-version"], text=True).replace("\n", "; ")}, "environment": {"MACOSX_DEPLOYMENT_TARGET": "14.0", "CFLAGS": normalize_build_paths(env["CFLAGS"], build_root), "LDFLAGS": normalize_build_paths(env["LDFLAGS"], build_root), "PATH": env["PATH"], "SOURCE_DATE_EPOCH": env["SOURCE_DATE_EPOCH"], "ZERO_AR_DATE": env["ZERO_AR_DATE"]}, "options": LOCK_DATA["recipes"]["postgresql" if package_id.startswith("postgres") else "valkey"], "recipe_sha256": digest(LOCK), "driver_sha256": digest(pathlib.Path(__file__))}, "notices": notice_records}
             packages.append(package_record(package_id, archive_path, payload, metadata))
         output.parent.mkdir(parents=True, exist_ok=True)

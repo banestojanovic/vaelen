@@ -188,13 +188,10 @@ public actor VaelenCoreClient {
             guard case .projectEnvironment(let result) = try result(from: await send(IPCRequest(method: method, params: .projectEnvironment(.init(selector: selector, workingDirectory: workingDirectory, snapshotID: snapshotID))))) else { throw CoreClientError.invalidResponse }
             return result.report
         } catch CoreClientError.remote(let payload) where snapshotID != nil && payload.code == .projectObservationSnapshotExpired {
-            // Snapshot loss/expiry is local to diagnostics. Retry this project
-            // independently with fresh observations; the caller can still
-            // publish its already-known identity/card immediately.
+
             return try await projectEnvironment(method: method, selector: selector, workingDirectory: workingDirectory)
         } catch CoreClientError.coreUnavailable where snapshotID != nil {
-            // A Core restart drops all in-memory snapshot tokens. Reconnect
-            // with bounded backoff, then fall back to the existing fresh path.
+
             try await reconnectForSnapshotFallback()
             return try await projectEnvironment(method: method, selector: selector, workingDirectory: workingDirectory)
         }
@@ -235,7 +232,7 @@ public actor VaelenCoreClient {
     public func phpCatalog() async throws -> PHPRuntimeCatalog {
         guard case .phpCatalog(let result) = try result(from: await send(IPCRequest(method: .phpCatalog))) else { throw CoreClientError.invalidResponse }; return result.catalog
     }
-    /// Local inventory only: completing an install/remove must not wait for a remote feed.
+
     public func phpCatalogSnapshot() async throws -> PHPRuntimeCatalog {
         guard case .phpCatalog(let result) = try result(from: await send(IPCRequest(method: .phpCatalogSnapshot))) else { throw CoreClientError.invalidResponse }; return result.catalog
     }
@@ -245,14 +242,12 @@ public actor VaelenCoreClient {
     public func phpInstall(_ version: String) async throws -> PHPPackageWire {
         guard case .phpVersions(let result) = try result(from: await send(IPCRequest(method: .phpInstall, params: .phpVersion(.init(version: version))))) else { throw CoreClientError.invalidResponse }; guard let package = result.installed.first(where: { $0.version == version }) ?? result.installed.last else { throw CoreClientError.invalidResponse }; return package
     }
-    /// Update a runtime, naming the runtime being replaced when several patches of
-    /// the same line are installed. Returns what actually converged so partial
-    /// success is visible rather than reported as a bare completion.
+
     public func phpUpdate(_ version: String, sourceVersion: String? = nil) async throws -> PHPUpdateResult {
         switch try result(from: await send(IPCRequest(method: .phpUpdate, params: .phpVersion(.init(version: version, sourceVersion: sourceVersion))))) {
         case .phpUpdateResult(let result): return result
         case .phpVersions(let result):
-            // Compatibility with an older Core that reports only the version list.
+
             guard result.installed.contains(where: { $0.version == version }) else { throw CoreClientError.invalidResponse }
             return PHPUpdateResult(version: version, replacedVersion: nil, wasDefault: result.default == version, isDefault: result.default == version, isRunning: false, convergence: [], convergenceError: nil)
         default: throw CoreClientError.invalidResponse
@@ -267,7 +262,7 @@ public actor VaelenCoreClient {
     public func phpDefaultSet(_ version: String) async throws -> PHPRuntimeCatalog {
         switch try result(from: await send(IPCRequest(method: .phpDefaultSet, params: .phpVersion(.init(version: version))))) {
         case .phpDefaultSelection(let result): return result.catalog
-        case .phpCatalog(let result): return result.catalog // compatibility with older Core responses
+        case .phpCatalog(let result): return result.catalog
         default: throw CoreClientError.invalidResponse
         }
     }
@@ -345,9 +340,7 @@ public actor VaelenCoreClient {
     }
 
     private func send(_ request: IPCRequest) async throws -> IPCResponse {
-        // The actor is re-entrant while awaiting transport I/O. Keep a full
-        // request/response exchange exclusive: the current framed reader has
-        // no pending-request table and must not consume another caller's reply.
+
         await acquireSendSlot()
         defer { releaseSendSlot() }
         do {

@@ -11,8 +11,7 @@ enum ServiceInstanceInventoryFormatter {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             return String(decoding: try encoder.encode(ServiceInstanceInventoryResult(entries: entries)), as: UTF8.self)
         }
-        guard !entries.isEmpty else { return "No service instances are registered." }
-        return entries.map { entry in
+        let instanceRows = entries.map { entry in
             let endpoints = entry.instance.endpoint.displayEndpoints.joined(separator: ", ")
             let owners = entry.owners.map { owner -> String in
                 switch owner {
@@ -24,6 +23,9 @@ enum ServiceInstanceInventoryFormatter {
             let health = entry.assessedHealth ?? "unassessed"
             let eligibility = entry.eligibleForProjectBinding.map { $0 ? "eligible" : "blocked" } ?? "unassessed"
             return "\(entry.instance.kind.rawValue)/\(entry.instance.name.value)\n  Endpoint: \(endpoints)\n  Package: \(entry.instance.packageIdentifier)\n  Data: \(entry.instance.dataDirectory)\n  State: \(health) · project binding \(eligibility)\n  Owners: \(owners.isEmpty ? "none" : owners)"
-        }.joined(separator: "\n")
+        }
+        let rows = instanceRows
+        guard !rows.isEmpty else { return "No service instances are registered." }
+        return rows.joined(separator: "\n")
     }
 }

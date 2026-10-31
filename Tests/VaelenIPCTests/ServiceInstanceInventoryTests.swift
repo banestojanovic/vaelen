@@ -34,6 +34,7 @@ final class ServiceInstanceInventoryTests: XCTestCase {
         XCTAssertEqual(entry.instance.endpoint, .mailpit(smtpPort: 1026, httpPort: 8026))
         XCTAssertEqual(entry.instance.dataDirectory, "/data/mailpit")
         XCTAssertEqual(entry.owners, [.manual, .project(projectID: project.id, alias: binding.alias, version: "exact")])
+        XCTAssertEqual(try IPCCodec.decode(ServiceInstanceInventoryResult.self, from: IPCCodec.encode(result)), result)
         let decoded = try IPCCodec.decode(ResponseResult.self, from: IPCCodec.encode(ResponseResult.serviceInstances(result)))
         XCTAssertEqual(decoded, .serviceInstances(result))
     }

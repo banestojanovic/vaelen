@@ -1396,17 +1396,14 @@ struct VaelenCLIMain {
             else {
                 var rows: [(String, String)] = [("State", HumanOutput.state(result.state.rawValue)), ("HTTP", "127.0.0.1:\(result.httpPort) → 127.0.0.1:\(result.backendHTTPPort)"), ("HTTPS", "127.0.0.1:\(result.httpsPort) → 127.0.0.1:\(result.backendHTTPSPort)")]
                 if let conflict = result.conflict { rows.append(("Conflict", HumanOutput.state("conflict") + " · " + conflict)) }
-                // Preserve the real diagnostic rather than reporting every
-                // observation failure as "observation unavailable".
+
                 rows.append(("Forwarding", result.forwardingActive == true ? "active" : (result.forwardingActive == false ? "inactive" : "not observed")))
                 if result.repairAvailable == true { rows.append(("Repair", "available · run ‘val ports install’")) }
                 if let detail = result.detail { rows.append(("Detail", detail)) }
                 print(HumanOutput.report("Standard Local Ports", rows: rows))
             }
         case .portsInstall:
-            // Both the GUI and this command use the same Core capability. When
-            // authorization is what is missing, say exactly where to grant it and
-            // that the command can simply be repeated afterwards.
+
             do {
                 let result = try await client.portsInstall()
                 var rows = [("State", HumanOutput.state(result.state.rawValue)), ("Details", result.detail ?? "None")]

@@ -60,6 +60,28 @@ class PackageDriverTests(unittest.TestCase):
     def test_postgresql_runtime_allowlist_excludes_pg_config(self):
         self.assertNotIn("pg_config", service_packages.POSTGRES_BINARIES)
 
+    def test_postgresql_notice_inventory_includes_regex_redistribution_terms(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pg_source = root / "postgresql"
+            icu_source = root / "icu"
+            regex_notice = pg_source / "src/backend/regex/COPYRIGHT"
+            regex_notice.parent.mkdir(parents=True)
+            regex_notice.write_text("Tcl redistribution terms")
+            (pg_source / "COPYRIGHT").write_text("PostgreSQL license")
+            (icu_source).mkdir()
+            (icu_source / "LICENSE").write_text("ICU license")
+            payload = root / "payload"
+            records = []
+            for item in service_packages.notice_inputs("postgresql-18.6", pg_source, pg_source, icu_source):
+                component, source, filename, *destination = item
+                records.append(service_packages.notice(source, payload, component, filename, destination[0] if destination else None))
+            regex_record = next(record for record in records if record["source_path"] == "src/backend/regex/COPYRIGHT")
+            copied_notice = payload / regex_record["package_path"]
+            self.assertEqual("notices/postgresql/regex-COPYRIGHT", regex_record["package_path"])
+            self.assertEqual(regex_notice.read_bytes(), copied_notice.read_bytes())
+            self.assertEqual(service_packages.digest(copied_notice), regex_record["sha256"])
+
     def test_source_cache_rechecks_digest(self):
         with tempfile.TemporaryDirectory() as temporary:
             cache = Path(temporary)
@@ -68,6 +90,62 @@ class PackageDriverTests(unittest.TestCase):
             path.write_bytes(b"corrupt")
             with self.assertRaisesRegex(ValueError, "digest"):
                 service_packages.acquire_source(pin, cache, offline=True)
+
+    def test_valkey_notices_cover_linked_server_cli_and_referenced_objects(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "valkey-9.1.2"
+            src = source / "src"
+            src.mkdir(parents=True)
+            (src / "Makefile").write_text(
+                "ENGINE_TRACE_OBJ = \\\n trace/trace.o \\\n trace/trace_aof.o\n"
+                "ENGINE_SERVER_OBJ = \\\n server.o \\\n zmalloc.o\n"
+                "ENGINE_SERVER_OBJ+=$(ENGINE_TRACE_OBJ)\n"
+                "ENGINE_CLI_OBJ = \\\n cli.o \\\n crc64.o \\\n common.o\n"
+            )
+            files = {
+                "server.c": "/* Copyright (c) Server Author. Redistribution and use are permitted. */\n",
+                "trace/trace.c": "// SPDX-License-Identifier: BSD-2-Clause\n// Copyright (c) Trace Author.\n",
+                "trace/trace_aof.c": "/* Copyright (c) Shared Author. Permission is hereby granted. */\n",
+                "zmalloc.c": "/* Released under the following CC attribution license. https://creativecommons.org/licenses/by/3.0/ */\n",
+                "cli.c": "/* Copyright (c) CLI Author. MIT License. */\n",
+                "crc64.c": "/* LICENSE ON GENERATED CODE. The MIT License applies to this source. */\n",
+                "common.c": "/* Copyright (c) Shared Author. Permission is hereby granted. */\n",
+                "unlinked.c": "/* Copyright (c) Unlinked Author. */\n",
+            }
+            for relative, contents in files.items():
+                path = src / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(contents)
+            first_root, second_root = root / "first", root / "second"
+            first = service_packages.valkey_core_source_notices(source, first_root)
+            second = service_packages.valkey_core_source_notices(source, second_root)
+            first_data = (first_root / first["package_path"]).read_bytes()
+            second_data = (second_root / second["package_path"]).read_bytes()
+            self.assertEqual(first_data, second_data)
+            self.assertEqual(first["sha256"], second["sha256"])
+            self.assertIn("server.c", first_data.decode())
+            self.assertIn("trace/trace_aof.c", first_data.decode())
+            self.assertIn("cli.c", first_data.decode())
+            self.assertIn("trace/trace.c", first_data.decode())
+            self.assertIn("zmalloc.c", first_data.decode())
+            self.assertIn("following CC attribution license", first_data.decode())
+            self.assertIn("crc64.c", first_data.decode())
+            self.assertIn("LICENSE ON GENERATED CODE", first_data.decode())
+            self.assertNotIn("\n//creativecommons.org", first_data.decode())
+            self.assertNotIn("unlinked.c", first_data.decode())
+            self.assertEqual(1, first_data.decode().count("Shared Author"))
+
+            valid_makefile = (src / "Makefile").read_text()
+            malformed_makefiles = [
+                valid_makefile.replace("ENGINE_CLI_OBJ = " + chr(92), "UNRELATED_OBJ = " + chr(92)),
+                valid_makefile.replace("ENGINE_SERVER_OBJ+=$(ENGINE_TRACE_OBJ)", "ENGINE_SERVER_OBJ+=$(MISSING_TRACE_OBJ)"),
+            ]
+            for index, contents in enumerate(malformed_makefiles):
+                with self.subTest(malformed=index):
+                    (src / "Makefile").write_text(contents)
+                    with self.assertRaisesRegex(ValueError, "Valkey object list"):
+                        service_packages.valkey_core_source_notices(source, root / f"malformed-{index}")
 
     def test_command_failure_retains_a_unique_log(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -198,7 +276,7 @@ class PackageDriverTests(unittest.TestCase):
 
     def test_manifest_records_per_package_repeatability_state(self):
         manifest = service_packages.make_manifest([])
-        self.assertEqual({"postgresql": "verified", "valkey": "verified"}, manifest["same_host_repeatability"])
+        self.assertEqual({"postgresql-18.6": "verified", "valkey-9.1.2": "verified"}, manifest["same_host_repeatability"])
 
     def test_verifier_rejects_symlink_manifest_and_duplicate_packages(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -223,6 +301,7 @@ class PackageDriverTests(unittest.TestCase):
             archive.symlink_to(target)
             (root / "manifest.json").write_text(json.dumps({
                 "schema_version": 1,
+                "same_host_repeatability": {"postgresql-18.6": "verified", "valkey-9.1.2": "verified"},
                 "packages": [
                     {"id": "postgresql-18.6", "archive": archive.name, "archive_sha256": "0" * 64, "archive_size": 7},
                     {"id": "valkey-9.1.2", "archive": "valkey-9.1.2-macos14-arm64.tar.gz", "archive_sha256": "0" * 64, "archive_size": 0},

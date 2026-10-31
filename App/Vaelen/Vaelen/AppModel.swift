@@ -5,6 +5,7 @@ import ServiceManagement
 import UniformTypeIdentifiers
 import os
 import VaelenIPC
+
 import VaelenCore
 
 @MainActor
@@ -65,23 +66,12 @@ final class AppModel {
     }
     private(set) var phpConfigurationSaving = false
     private(set) var phpOperation: PHPOperationState?
-    /// What the most recent update actually achieved, including any step that
-    /// did not converge.
+
     private(set) var phpUpdateOutcome: PHPUpdateResult?
 
-    /// Set after an update so the interface immediately shows the replacement's
-    /// exact version, settings, paths, running state, and default role. The
-    /// replacement keeps its own settings draft; nothing is carried over from an
-    /// unrelated version's unsaved draft.
     private(set) var phpSelectionRequest: String?
     func clearPHPSelectionRequest() { phpSelectionRequest = nil }
 
-    /// Installed runtimes whose family has an installable newer patch.
-    ///
-    /// This is a per-family claim, not a per-patch one: once the newest patch of
-    /// a line is installed, that line no longer needs an update. It follows the
-    /// authoritative catalog, so it clears when the update completes and never
-    /// appears from a failed or unconfirmed check.
     var phpInstallableUpdates: [(from: PHPRuntimeVersion, to: String)] {
         guard let catalog = phpCatalog, catalog.availableVersionsKnown else { return [] }
         var newestInstalledByFamily: [String: String] = [:]
@@ -102,8 +92,7 @@ final class AppModel {
                 .filter { (PHPVersion($0)?.family ?? "") == family }
                 .max(by: { phpIsNewer($1, $0) })
             guard let newestAvailable, phpIsNewer(newestAvailable, newestInstalled) else { continue }
-            // Report against the runtime the list shows for this family, which is
-            // the user's active runtime rather than necessarily the highest patch.
+
             guard let representative = catalog.installedVersions
                 .filter({ ($0.series ?? "") == family })
                 .sorted(by: { phpIsNewer($1.version, $0.version) })
@@ -535,9 +524,7 @@ final class AppModel {
                 guard connected else { throw CoreClientError.coreUnavailable }
             }
             Self.startupLogger.info("startup phase=initial-ipc-handshake elapsed_ms=\(Self.elapsedMilliseconds(since: handshakeStarted))")
-            // Core's status response waits for startup service restoration.
-            // Discover over an independent connection so known names/paths
-            // render while that work continues.
+
             let discoveryStarted = ContinuousClock.now
             let projects = try await discoverProjects()
             let discoveryElapsed = Self.elapsedMilliseconds(since: discoveryStarted)
@@ -557,9 +544,7 @@ final class AppModel {
             let statusStarted = ContinuousClock.now
             let status = try await trackedServiceOperation("Core status") { try await client.status() }
             Self.startupLogger.info("startup phase=core-status-ipc elapsed_ms=\(Self.elapsedMilliseconds(since: statusStarted))")
-            // Core status waits for startup restoration. Take the shared report
-            // snapshot only after that barrier, or PHP/MySQL/DNS observations
-            // can be captured mid-restore and surfaced as false project errors.
+
             startProjectReports(projects, generation: generation, refreshStarted: refreshStarted)
             startupServiceIssues = status.serviceIssues ?? [:]
             if !startupServiceIssues.isEmpty {
@@ -583,15 +568,11 @@ final class AppModel {
                 cachedPHP = nil; cachedRouting = nil; cachedDNS = nil; cachedTLS = nil
                 cachedPorts = nil; cachedMySQL = nil; cachedMailpit = nil
             }
-            // Core connectivity itself is enough to leave Connecting. Service
-            // probes and all project/catalog work may finish afterward.
+
             pendingServiceReads.formUnion(["PHP", "routing", "DNS", "TLS", "standard-ports", "MySQL", "Mailpit"])
             phpCatalogReadPending = true
             state = .running(status, projects, cachedPHP, cachedRouting, cachedDNS, cachedTLS, cachedPorts, cachedMySQL, cachedMailpit)
 
-            // Service reads use independent IPC connections; each connection
-            // retains strict request/response serialization without one slow
-            // service read blocking the other six.
             let serviceReadsStarted = ContinuousClock.now
             async let phpTask = trackedIndependentCoreRead("PHP") { try await $0.phpVersions() }
             async let routingTask = trackedIndependentCoreRead("routing") { try await $0.routingStatus() }
@@ -881,11 +862,6 @@ final class AppModel {
     private static let registeredHelperDigestKey = "registeredPrivilegedHelperSHA256"
     private static let pendingHelperDigestKey = "pendingPrivilegedHelperSHA256"
 
-    /// SMAppService requires re-registration when the bundled helper or plist
-    /// changes. The build manifest hashes the helper payload before code
-    /// signing plus the packaged plist, so local re-signing does not look like
-    /// a functional update. A pending digest prevents a failed first XPC call
-    /// from repeating the unregister/register cycle on the user's next retry.
     private func registerCurrentPrivilegedHelper() async throws -> Bool {
         guard ProcessInfo.processInfo.environment["VAELEN_TEST_ALLOW_CORE_START"] != "1",
               VaelenTestRuntimePaths.isolatedSupportRoot() == nil else { return false }
@@ -904,7 +880,7 @@ final class AppModel {
             pendingDigest: pendingDigest
         ) {
         case .useCurrentRegistration:
-            // A normal launch must not churn a valid durable registration.
+
             return true
         case .approvalRequired:
             return false
@@ -918,11 +894,7 @@ final class AppModel {
                     service.unregister { error in
                         if let error { continuation.resume(throwing: error) }
                         else {
-                            // SMAppService can transiently reject immediate
-                            // re-registration after unregister (Operation not
-                            // permitted). Defer to the next main run-loop turn
-                            // as recommended by Apple DTS:
-                            // https://developer.apple.com/forums/thread/783539
+
                             DispatchQueue.main.async { continuation.resume() }
                         }
                     }
@@ -959,10 +931,6 @@ final class AppModel {
         return try String(contentsOf: manifestURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Reuses the accepted SMAppService digest reconciliation and read-only
-    /// helper probe for every user-triggered operation requiring the helper.
-    /// The digest is committed as registered only after Core successfully
-    /// reaches the current helper through the supported XPC path.
     private func preparePrivilegedHelper(using client: VaelenCoreClient) async throws {
         guard try await registerCurrentPrivilegedHelper() else { throw HelperRegistrationError.failed(Self.helperApprovalGuidance) }
         let helperProbe = try await client.dnsStatus()
@@ -981,15 +949,19 @@ final class AppModel {
     private static func serviceDataBackupFixtureInventory() -> ServiceInstanceInventoryResult {
         let projectID = ProjectID(rawValue: UUID(uuidString: "FC4F0F67-BB5C-4925-A3F5-A47BB40CFF92")!)
         return ServiceInstanceInventoryResult(entries: [
+            ServiceInstanceInventoryEntryWire(instance: ServiceInstanceRecordWire(kind: .mysql, name: try! ProjectInstanceName("default"), packageIdentifier: "mysql-8.4.11", endpoint: .mysql(port: 13306), dataDirectory: "/fixture/vaelen/mysql/default/data"), owners: [], assessedHealth: "stopped", eligibleForProjectBinding: true),
             ServiceInstanceInventoryEntryWire(instance: ServiceInstanceRecordWire(kind: .postgresql, name: try! ProjectInstanceName("fixture-pg"), packageIdentifier: "postgresql-18.6", endpoint: .postgresql(port: 15432), dataDirectory: "/fixture/vaelen/postgresql/fixture-pg/data"), owners: [.manual], assessedHealth: "stopped", eligibleForProjectBinding: true),
             ServiceInstanceInventoryEntryWire(instance: ServiceInstanceRecordWire(kind: .valkey, name: try! ProjectInstanceName("fixture-cache"), packageIdentifier: "valkey-9.1.2", endpoint: .valkey(port: 16379), dataDirectory: "/fixture/vaelen/valkey/fixture-cache/data"), owners: [.manual], assessedHealth: "recovery-required", eligibleForProjectBinding: false),
+            ServiceInstanceInventoryEntryWire(instance: ServiceInstanceRecordWire(kind: .valkey, name: try! ProjectInstanceName("stopped-cache"), packageIdentifier: "valkey-9.1.2", endpoint: .valkey(port: 16384), dataDirectory: "/fixture/vaelen/valkey/stopped-cache/data"), owners: [.manual], assessedHealth: "stopped", eligibleForProjectBinding: true),
             ServiceInstanceInventoryEntryWire(instance: ServiceInstanceRecordWire(kind: .postgresql, name: try! ProjectInstanceName("project-owned"), packageIdentifier: "postgresql-18.6", endpoint: .postgresql(port: 15433), dataDirectory: "/fixture/vaelen/postgresql/project-owned/data"), owners: [.project(projectID: projectID, alias: try! ProjectBindingAlias("database"), version: "postgresql-18.6")], assessedHealth: "stopped", eligibleForProjectBinding: false),
             ServiceInstanceInventoryEntryWire(instance: ServiceInstanceRecordWire(kind: .valkey, name: try! ProjectInstanceName("running-cache"), packageIdentifier: "valkey-9.1.2", endpoint: .valkey(port: 16380), dataDirectory: "/fixture/vaelen/valkey/running-cache/data"), owners: [.manual], assessedHealth: "healthy", eligibleForProjectBinding: true)
         ])
     }
 
     func serviceDataBackupBlockReason(for entry: ServiceInstanceInventoryEntryWire) -> String? {
-        guard entry.instance.kind == .postgresql || entry.instance.kind == .valkey else { return "Choose a named PostgreSQL or Valkey instance." }
+        let supportedInstance = entry.instance.kind == .postgresql || entry.instance.kind == .valkey
+            || (entry.instance.kind == .mysql && entry.instance.name.value == "default")
+        guard supportedInstance else { return "Choose the MySQL default or a named PostgreSQL or Valkey instance." }
         if entry.owners.contains(where: { if case .project = $0 { true } else { false } }) {
             return "A project owns this instance. Release its project claims before backing it up or restoring it."
         }
@@ -1092,7 +1064,7 @@ final class AppModel {
             serviceDataBackupNotice = "Fixture simulation only. No service data or recovery bundle was changed."
             return
         }
-        serviceDataBackupPreview = nil // Core previews are one-use; require a fresh preview after any failed apply.
+        serviceDataBackupPreview = nil
         let request = ServiceDataBackupRequest(backupAction: .apply, kind: entry.instance.kind, name: entry.instance.name.value, path: path, token: token)
         guard let result = await requestServiceDataBackup(request, operation: "Restoring service data…", reviewGeneration: generation), serviceDataBackupReviewGeneration == generation else { return }
         serviceDataBackupRecoveryPath = result.recoveryPath
@@ -1188,24 +1160,20 @@ final class AppModel {
         await performPHPCommand(version, kind: .install) { _ = try await $0.phpInstall(version) }
     }
 
-    /// Update a runtime. `source` names the runtime being replaced so its saved
-    /// settings are the ones carried over when several patches coexist.
     func updatePHP(_ version: String, replacing source: String? = nil) async {
         if isSettingsFixture, settingsFixtureMode?.hasPrefix("php-update") == true {
             await performPHPUpdateFixture(version, replacing: source)
             return
         }
-        // A previous outcome must not survive into this operation, whether the
-        // new one succeeds, partially succeeds, or fails.
+
         phpUpdateOutcome = nil
         var updateResult: PHPUpdateResult?
         await performPHPCommand(version, kind: .update) { updateResult = try await $0.phpUpdate(version, sourceVersion: source) }
         guard let updateResult else { return }
         phpUpdateOutcome = updateResult
-        // Show the replacement rather than leaving the user on the superseded row.
+
         phpSelectionRequest = updateResult.version
-        // Describe what actually happened. "Installed and ready" is only truthful
-        // when startup, default handover, and routing all completed.
+
         if let failure = updateResult.convergenceError {
             phpError = "PHP \(updateResult.version) installed, but some work did not finish: \(failure)"
             phpCompletionMessage = nil
@@ -1277,8 +1245,6 @@ final class AppModel {
         phpRequestTarget = nil
     }
 
-    /// Retry only the convergence work for an update that already installed its
-    /// replacement. The package is not downloaded or installed again.
     func retryPHPUpdateConvergence(_ version: String) async {
         var updateResult: PHPUpdateResult?
         await performPHPCommand(version, kind: .update) { updateResult = try await $0.phpUpdate(version) }
@@ -2000,9 +1966,7 @@ final class AppModel {
     private func refreshProjectRelationships() async {
         guard !isSettingsFixture else { return }
         guard !relationshipMutationInFlight else { return }
-        // The main refresh owns the authoritative project relationship snapshot
-        // while it is connecting. Starting a second snapshot here can advance
-        // relationshipSnapshotGeneration and discard that startup result.
+
         guard !refreshInFlight else { return }
         if projectRelationshipsRefreshInFlight {
             projectRelationshipsRefreshRequested = true
@@ -2068,8 +2032,7 @@ final class AppModel {
             VaelenAppDelegate.shared?.terminateAfterCleanQuit()
             return
         }
-        // These flags cover only live request/reply operations now; the slow
-        // project/catalog reconciliation is not part of their lifetime.
+
         guard !serviceOperationIsBusy, !relationshipMutationInFlight else {
             serviceError = "Vaelen is finishing the current operation. Try Quit again when it completes."
             return
@@ -2079,8 +2042,7 @@ final class AppModel {
         serviceError = nil
         refreshGeneration += 1
         monitorTask?.cancel(); monitorTask = nil
-        // Use a private IPC connection so an in-flight background refresh
-        // cannot serialize or disconnect the user's explicit Quit request.
+
         let shutdownClient = VaelenCoreClient(
             transport: UnixSocketTransport(path: CoreEndpointPaths().socketPath),
             identity: ClientIdentity(name: "Vaelen.app", version: VaelenBuildInfo.version, schemaCompatibilityVersion: VaelenBuildInfo.schemaCompatibilityVersion, buildIdentity: VaelenBuildInfo.buildIdentity)
@@ -2110,9 +2072,7 @@ final class AppModel {
     }
 
     private func monitor() async {
-        // Bootstrap must run the Core discovery/start path. A lightweight
-        // status refresh is only for an already-running Core; using it first
-        // would leave the UI in Connecting forever when no Core exists yet.
+
         await refresh()
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(30))
@@ -2120,11 +2080,7 @@ final class AppModel {
             if isShowingRunningSnapshot { await refreshAuthoritativeServiceState() }
             else { await refresh() }
             await checkPHPUpdatesIfDue()
-            // Background reconciliation catches changes Vaelen did not
-            // initiate. Explicit commands use request/reply plus an immediate
-            // authoritative service snapshot and never wait for this timer.
-            // Keep projects and the remote PHP catalog out of the periodic
-            // path so those diagnostics cannot queue behind lifecycle calls.
+
         }
     }
 
@@ -2187,9 +2143,6 @@ final class AppModel {
         return true
     }
 
-    /// Explicit commands own their request/reply and authoritative service
-    /// refresh. The slower project/catalog refresh remains background
-    /// reconciliation and never keeps a completed command's spinner alive.
     private func performServiceCommand(_ operation: String, service: String? = nil, command: @MainActor (VaelenCoreClient) async throws -> Void) async {
         guard beginServiceOperation(operation) else { return }
         let commandClient = makeCoreClient()
@@ -2217,12 +2170,10 @@ final class AppModel {
     }
 
     private func refreshAuthoritativeServiceState() async {
-        refreshGeneration += 1 // invalidate any older, slower reconciliation snapshot
+        refreshGeneration += 1
         let generation = refreshGeneration
         let reportsStarted = ContinuousClock.now
-        // Cancelling here must be paired with rescheduling below: waiting for
-        // the next tick would otherwise never refresh project PHP labels after
-        // a mutation cancelled the in-flight report work.
+
         projectReportsTask?.cancel()
         projectReportsTask = nil
         beginServiceReadinessCheck(generation: generation)
@@ -2263,9 +2214,7 @@ final class AppModel {
             }
             refreshError = nil
             await refreshClient.disconnect()
-            // Service-only polling refreshes the same project reports the full
-            // path does, so a tick that cancelled report work still leaves fresh
-            // project PHP labels behind instead of nothing.
+
             guard generation == refreshGeneration else { return }
             if case .running(_, let refreshedProjects, _, _, _, _, _, _, _) = state {
                 startProjectReports(refreshedProjects, generation: generation, refreshStarted: reportsStarted)
@@ -2281,8 +2230,7 @@ final class AppModel {
         guard !isSettingsFixture else { phpError = "This isolated Settings fixture cannot operate Vaelen Core."; return false }
         guard !phpRequestInFlight, !phpConfigurationSaving else { return false }
         guard client != nil else { phpError = "Vaelen Core is unavailable."; return false }
-        // A newer command owns the outcome now; a stale interruption watcher
-        // must not overwrite it later.
+
         phpOperationWatchTask?.cancel()
         phpOperationWatchTask = nil
         phpError = nil
@@ -2293,18 +2241,13 @@ final class AppModel {
     }
 
     private func finishPHPRequest(error: String? = nil) async {
-        refreshGeneration += 1 // an older full snapshot must not overwrite this completion
+        refreshGeneration += 1
         phpRequestInFlight = false
         phpRequestTarget = nil
         phpError = error
-        // Settings inventory and configuration first: fast, and what the
-        // completion message describes.
+
         await refreshPHPSettings()
-        // Then the shared snapshot the menu-bar popover reads, plus fresh
-        // project reports and route presentation — asynchronously, so slower
-        // read-only work never keeps installation activity running after the
-        // operation itself completed. Generation guards reject stale responses,
-        // and refresh coalesces with any refresh already in flight.
+
         Task { @MainActor [weak self] in await self?.refresh() }
     }
 
@@ -2361,8 +2304,7 @@ final class AppModel {
             phpOperation = PHPOperationState(kind: kind, targetVersion: version, phase: .ready)
             phpCompletionMessage = switch kind {
             case .install: "PHP \(version) installed. It remains stopped until you choose Start."
-            // An update's message describes what actually happened. `updatePHP`
-            // refines this with the convergence outcome.
+
             case .update: "PHP \(version) update completed."
             case .remove: "PHP \(version) removed. Saved settings and verified downloads are kept."
             case .defaultSelection: "PHP \(version) is now the default."
@@ -2375,9 +2317,7 @@ final class AppModel {
             await commandClient.disconnect()
             phpOperationPollTask?.cancel()
             phpOperationPollTask = nil
-            // A genuine Core rejection is reported as-is. A lost connection
-            // proves nothing about the work itself, so reconcile against what
-            // Core actually recorded before calling it a failure.
+
             if case CoreClientError.remote = error {
                 phpOperation = PHPOperationState(kind: kind, targetVersion: version, phase: .failed, message: phpErrorMessage(error))
                 phpCompletionMessage = nil
@@ -2396,13 +2336,6 @@ final class AppModel {
         }
     }
 
-    /// Reconcile an interrupted command against Core's own records.
-    ///
-    /// The reply was lost, so the outcome is unknown — but Core keeps the
-    /// operation's terminal state and the authoritative inventory. Use both:
-    /// never declare success from a package directory alone, and never call an
-    /// interrupted request a proven failure. Returns nil only when Core cannot
-    /// be reached at all, in which case the caller reports the original error.
     private func reconcileUncertainPHPOutcome(version: String, kind: PHPOperationKind) async -> (operation: PHPOperationState, errorMessage: String?, completionMessage: String?, confirmedUpdate: Bool)? {
         let readClient = makeCoreClient()
         do {
@@ -2416,9 +2349,7 @@ final class AppModel {
             }
             switch recorded.phase {
             case .ready:
-                // Core's own terminal record says the whole operation — package
-                // work and convergence — finished. Confirm against inventory
-                // rather than trusting the reply alone.
+
                 let installed = catalog?.installedVersions.contains { $0.version == version } ?? false
                 if installed {
                     return (recorded, nil, "PHP \(version) finished successfully. The reply was lost when the connection dropped, so this was verified against Core afterwards.", kind == .update)
@@ -2428,8 +2359,7 @@ final class AppModel {
                 let detail = recorded.message ?? "The operation did not complete."
                 return (recorded, "PHP \(version) did not complete: \(detail)", nil, false)
             case .starting, .downloading, .verifying, .installing, .startingRuntime, .converging, .removing:
-                // Core is still working. Keep watching its operation to a
-                // terminal state rather than freezing the strip mid-stage.
+
                 watchInterruptedPHPOperation(version: version, kind: kind)
                 return (recorded, nil, "PHP \(version) is still \(Self.plainStageName(recorded.phase)). The request was interrupted, but Core kept working; watching for its outcome.", false)
             case .removed:
@@ -2441,9 +2371,6 @@ final class AppModel {
         }
     }
 
-    /// Watch an operation Core is still running after our request was
-    /// interrupted, until it reaches a terminal state. Cancelled as soon as a
-    /// newer command starts, so it can never overwrite a newer outcome.
     private func watchInterruptedPHPOperation(version: String, kind: PHPOperationKind) {
         phpOperationWatchTask?.cancel()
         phpOperationWatchTask = Task { [weak self] in
@@ -2544,6 +2471,3 @@ private enum HelperRegistrationError: LocalizedError {
         }
     }
 }
-
-/// Small, product-facing presentation constants used by the current shell.
-/// This is intentionally local to the app until repeated patterns justify more.

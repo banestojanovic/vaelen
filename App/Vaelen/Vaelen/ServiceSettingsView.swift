@@ -340,8 +340,8 @@ struct ServicesSettingsView: View {
     private func rowSummary(_ service: ManagedSettingsService) -> String {
         if service == .serviceData {
             if let error = model.serviceDataBackupInventoryError { return "Inventory unavailable · \(error)" }
-            let count = model.serviceDataBackupInventory?.entries.filter { $0.instance.kind == .postgresql || $0.instance.kind == .valkey }.count ?? 0
-            return count == 0 ? "Back up or restore named databases and caches" : "\(count) named PostgreSQL and Valkey instances"
+            let count = backupEntries.count
+            return count == 0 ? "Back up or restore MySQL, PostgreSQL, and Valkey data" : "\(count) backup-supported service instances"
         }
         if service == .mysql || service == .mailpit {
             switch packageState(service) {
@@ -456,7 +456,9 @@ struct ServicesSettingsView: View {
     }
 
     private var backupEntries: [ServiceInstanceInventoryEntryWire] {
-        (model.serviceDataBackupInventory?.entries ?? []).filter { $0.instance.kind == .postgresql || $0.instance.kind == .valkey }
+        (model.serviceDataBackupInventory?.entries ?? []).filter {
+            $0.instance.kind == .postgresql || $0.instance.kind == .valkey || ($0.instance.kind == .mysql && $0.instance.name.value == "default")
+        }
     }
     private var selectedBackupEntry: ServiceInstanceInventoryEntryWire? {
         guard let id = selectedBackupInstanceID else { return backupEntries.first }
@@ -473,7 +475,7 @@ struct ServicesSettingsView: View {
     private var serviceDataBackupDetail: some View {
         VStack(alignment: .leading, spacing: 16) {
             serviceHeader(.serviceData, state: "Manual · Core verified")
-            Text("Create integrity-checked backups or restore an exact named PostgreSQL or Valkey instance. Core requires the service to be stopped and unclaimed by projects. A restore keeps a verified recovery bundle and leaves the service stopped.")
+            Text("Create integrity-checked backups or restore the MySQL default instance or an exact named PostgreSQL or Valkey instance. Core requires the service to be stopped and unclaimed by projects. A restore keeps a verified recovery bundle and leaves the service stopped.")
                 .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if model.isSettingsFixture {
                 Label("UI fixture · actions are simulated and write no files", systemImage: "testtube.2")
@@ -482,13 +484,13 @@ struct ServicesSettingsView: View {
             if let error = model.serviceDataBackupInventoryError {
                 attention("Service instance inventory could not be confirmed: \(error)")
             } else if model.serviceDataBackupInventory == nil {
-                ProgressView("Loading named service instances…").controlSize(.small)
+                ProgressView("Loading service instances…").controlSize(.small)
             } else if backupEntries.isEmpty {
-                Text("Core has no registered named PostgreSQL or Valkey instances.").font(.subheadline).foregroundStyle(.secondary)
+                Text("Core has no registered MySQL default or named PostgreSQL or Valkey instances.").font(.subheadline).foregroundStyle(.secondary)
             } else if let entry = selectedBackupEntry {
                 Picker("Service instance", selection: backupInstanceSelection) {
                     ForEach(backupEntries, id: \.identity) { item in
-                        Text("\(item.instance.kind == .postgresql ? "PostgreSQL" : "Valkey") · \(item.instance.name.value)").tag(item.identity)
+                        Text("\(backupServiceName(item.instance.kind)) · \(item.instance.name.value)").tag(item.identity)
                     }
                 }.pickerStyle(.menu).disabled(model.serviceOperation != nil)
                 SettingsInsetCard {
@@ -612,6 +614,14 @@ struct ServicesSettingsView: View {
             }
         }.joined(separator: ", ")
         return summary.isEmpty ? "No registered owner" : summary
+    }
+    private func backupServiceName(_ kind: ProjectServiceKind) -> String {
+        switch kind {
+        case .mysql: "MySQL"
+        case .postgresql: "PostgreSQL"
+        case .valkey: "Valkey"
+        case .redis, .mailpit: kind.rawValue.capitalized
+        }
     }
     private func inspectionMatches(_ inspection: ServiceDataBackupInspection, entry: ServiceInstanceInventoryEntryWire) -> Bool {
         inspection.manifest.engine == entry.instance.kind.rawValue && inspection.manifest.instance == entry.instance.name.value && inspection.manifest.packageIdentifier == entry.instance.packageIdentifier

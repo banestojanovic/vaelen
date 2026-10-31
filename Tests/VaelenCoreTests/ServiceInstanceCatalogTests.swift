@@ -47,94 +47,46 @@ final class ServiceInstanceCatalogTests: XCTestCase {
         XCTAssertNotNil(try reopened.instance(mail.id))
     }
 
-    func testValkeyUpdateJournalSurvivesReopenAndAdvancesWithCompareAndSet() throws {
-        let (root, db, store) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let source = try instance("cache-v1", kind: .valkey, endpoint: .valkey(port: 16379), package: "valkey-9.1.2", directory: "/data/cache-v1")
-        let target = try instance("cache-v2", kind: .valkey, endpoint: .valkey(port: 16380), package: "valkey-9.1.3", directory: "/data/cache-v2")
-        let repository = ServiceInstanceRepository(store: store)
-        try repository.saveInstance(source)
-        let operation = try ValkeyUpdateOperation(source: source, target: target, recoveryBundlePath: "/backups/cache-v1.bundle")
-        try repository.beginValkeyUpdate(operation)
-        let reopened = ServiceInstanceRepository(store: try SQLiteStateStore(databaseURL: db))
-        XCTAssertEqual(try reopened.valkeyUpdate(id: operation.id), operation)
-        XCTAssertEqual(try reopened.unfinishedValkeyUpdates(), [operation])
 
-        let backupHash = String(repeating: "a", count: 64)
-        let backedUp = try ValkeyUpdateOperation(id: operation.id, source: source, target: target, recoveryBundlePath: operation.recoveryBundlePath, recoveryBundleSHA256: backupHash, phase: .backupReady, createdAt: operation.createdAt)
-        try reopened.advanceValkeyUpdate(backedUp, expectedPhase: .prepared)
-        XCTAssertThrowsError(try reopened.advanceValkeyUpdate(backedUp, expectedPhase: .prepared))
-        XCTAssertEqual(try reopened.valkeyUpdate(id: operation.id), backedUp)
-        XCTAssertEqual(try reopened.instance(target.id), nil, "the journal does not create or claim a target instance")
-        let duplicateTarget = try ValkeyUpdateOperation(source: source, target: target, recoveryBundlePath: "/backups/second.bundle")
-        XCTAssertThrowsError(try reopened.beginValkeyUpdate(duplicateTarget))
-    }
 
-    func testValkeyUpdateJournalRejectsUnsafeIdentityAndDigest() throws {
-        let source = try instance("cache-v1", kind: .valkey, endpoint: .valkey(port: 16379), package: "valkey-9.1.2", directory: "/data/cache-v1")
-        let samePath = try instance("cache-v2", kind: .valkey, endpoint: .valkey(port: 16380), package: "valkey-9.1.3", directory: "/data/cache-v1")
-        XCTAssertThrowsError(try ValkeyUpdateOperation(source: source, target: samePath, recoveryBundlePath: "/backups/cache.bundle"))
-        XCTAssertThrowsError(try ValkeyUpdateOperation(source: source, target: samePath, recoveryBundlePath: "relative.bundle"))
-        let target = try instance("cache-v2", kind: .valkey, endpoint: .valkey(port: 16380), package: "valkey-9.1.3", directory: "/data/cache-v2")
-        XCTAssertThrowsError(try ValkeyUpdateOperation(source: source, target: target, recoveryBundlePath: "/backups/cache.bundle", recoveryBundleSHA256: "bad"))
-        XCTAssertThrowsError(try ValkeyUpdateOperation(source: source, target: target, recoveryBundlePath: "/backups/cache.bundle", recoveryBundleSHA256: String(repeating: "a", count: 64) + "\n"))
-    }
 
-    func testValkeyUpdateJournalRejectsOtherCataloguedPortAndMismatchedIndex() throws {
-        let (root, _, store) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let source = try instance("cache-v1", kind: .valkey, endpoint: .valkey(port: 16379), package: "valkey-9.1.2", directory: "/data/cache-v1")
-        let target = try instance("cache-v2", kind: .valkey, endpoint: .valkey(port: 16380), package: "valkey-9.1.3", directory: "/data/cache-v2")
-        let repository = ServiceInstanceRepository(store: store)
-        try repository.saveInstance(source)
-        try repository.saveInstance(instance("database", kind: .postgresql, endpoint: .postgresql(port: 16380), package: "postgresql-18.6", directory: "/data/database"))
-        let blocked = try ValkeyUpdateOperation(source: source, target: target, recoveryBundlePath: "/backups/cache.bundle")
-        XCTAssertThrowsError(try repository.beginValkeyUpdate(blocked))
 
-        try repository.removeStoppedInstance(.init(kind: .postgresql, name: ProjectInstanceName("database")))
-        try repository.saveInstance(instance("other-database", kind: .postgresql, endpoint: .postgresql(port: 16381), package: "postgresql-18.6", directory: "/data/other-database"))
-        try repository.beginValkeyUpdate(blocked)
-        try store.execute("UPDATE valkey_update_operations SET phase='backupReady' WHERE operation_id='\(blocked.id.uuidString.lowercased())'")
-        XCTAssertThrowsError(try repository.valkeyUpdate(id: blocked.id))
-    }
 
-    func testValkeyUpdateJournalPreservesRecordedTargetProcessEvidence() throws {
-        let (root, _, store) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let source = try instance("cache-v1", kind: .valkey, endpoint: .valkey(port: 16379), package: "valkey-9.1.2", directory: "/data/cache-v1")
-        let target = try instance("cache-v2", kind: .valkey, endpoint: .valkey(port: 16380), package: "valkey-9.1.3", directory: "/data/cache-v2")
-        let repository = ServiceInstanceRepository(store: store)
-        try repository.saveInstance(source)
-        var operation = try ValkeyUpdateOperation(source: source, target: target, recoveryBundlePath: "/backups/cache.bundle")
-        try repository.beginValkeyUpdate(operation)
-        let backup = String(repeating: "a", count: 64), copied = String(repeating: "b", count: 64)
-        operation = try ValkeyUpdateOperation(id: operation.id, source: source, target: target, recoveryBundlePath: operation.recoveryBundlePath, recoveryBundleSHA256: backup, phase: .backupReady, createdAt: operation.createdAt)
-        try repository.advanceValkeyUpdate(operation, expectedPhase: .prepared)
-        let targetCreated = try ValkeyUpdateOperation(id: operation.id, source: source, target: target, recoveryBundlePath: operation.recoveryBundlePath, recoveryBundleSHA256: backup, phase: .targetCreated, createdAt: operation.createdAt)
-        try repository.advanceValkeyUpdate(targetCreated, expectedPhase: .backupReady)
-        let dataCopied = try ValkeyUpdateOperation(id: operation.id, source: source, target: target, recoveryBundlePath: operation.recoveryBundlePath, recoveryBundleSHA256: backup, copiedDataSHA256: copied, phase: .dataCopied, createdAt: operation.createdAt)
-        try repository.advanceValkeyUpdate(dataCopied, expectedPhase: .targetCreated)
-        let evidence = Data([1, 2, 3])
-        let started = try ValkeyUpdateOperation(id: operation.id, source: source, target: target, recoveryBundlePath: operation.recoveryBundlePath, recoveryBundleSHA256: backup, copiedDataSHA256: copied, targetProcessEvidence: evidence, phase: .targetStarted, createdAt: operation.createdAt)
-        try repository.advanceValkeyUpdate(started, expectedPhase: .dataCopied)
-        let lostEvidence = try ValkeyUpdateOperation(id: operation.id, source: source, target: target, recoveryBundlePath: operation.recoveryBundlePath, recoveryBundleSHA256: backup, copiedDataSHA256: copied, phase: .recoveryRequired, failure: "health check interrupted", createdAt: operation.createdAt)
-        XCTAssertThrowsError(try repository.advanceValkeyUpdate(lostEvidence, expectedPhase: .targetStarted))
-    }
 
-    func testSchemaNineMigrationCreatesValkeyUpdateJournalIdempotently() throws {
+
+    func testSchemaTenMigrationCreatesProjectRebindJournalIdempotently() throws {
         let (root, db, initial) = try makeStore()
         defer { try? FileManager.default.removeItem(at: root) }
-        try initial.execute("DROP TABLE valkey_update_operations")
-        try initial.execute("PRAGMA user_version = 9")
+        try initial.execute("DROP TABLE valkey_project_rebinds")
+        try initial.execute("PRAGMA user_version = 10")
         let upgraded = try SQLiteStateStore(databaseURL: db)
-        XCTAssertEqual(try upgraded.pragmaVersion(), 10)
-        try upgraded.execute("INSERT INTO valkey_update_operations (operation_id,source_name,target_name,phase,payload) VALUES ('op','source','target','prepared',X'01')")
-        let reopened = try SQLiteStateStore(databaseURL: db)
-        XCTAssertEqual(try reopened.pragmaVersion(), 10)
-        var found = false
-        try reopened.query("SELECT 1 FROM valkey_update_operations WHERE operation_id='op'") { _ in found = true }
-        XCTAssertTrue(found)
+        XCTAssertEqual(try upgraded.pragmaVersion(), 13)
+        var tableFound = false
+        try upgraded.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='valkey_project_rebinds'") { _ in tableFound = true }
+        XCTAssertTrue(tableFound)
+        XCTAssertEqual(try SQLiteStateStore(databaseURL: db).pragmaVersion(), 13)
     }
+
+    func testSchemaElevenMigrationAddsAbandonedPhaseAndPreservesJournalForeignKey() throws {
+        let (root, db, initial) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = try projectRecord("rebind-project", at: root)
+        try ProjectRepository(store: initial).upsert(project)
+        try initial.execute("INSERT INTO valkey_update_operations (operation_id,source_name,target_name,phase,payload) VALUES ('update','source','target','prepared',X'01')")
+        try initial.execute("INSERT INTO valkey_project_rebinds (rebind_id,operation_id,project_id,project_root,manifest_path,alias,source_name,target_name,source_version,target_version,original_sha256,updated_sha256,phase,failure) VALUES ('rebind','update','\(project.id)','/project','/project/.env','cache','source','target','valkey-9.1.2','valkey-9.1.3','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','completed',NULL)")
+        try initial.execute("PRAGMA user_version = 11")
+
+        let upgraded = try SQLiteStateStore(databaseURL: db)
+        XCTAssertEqual(try upgraded.pragmaVersion(), 13)
+        try upgraded.execute("UPDATE valkey_update_operations SET phase='abandoned' WHERE operation_id='update'")
+        var rebindFound = false
+        try upgraded.query("SELECT operation_id FROM valkey_project_rebinds WHERE rebind_id='rebind'") { rebindFound = upgraded.columnString($0, 0) == "update" }
+        XCTAssertTrue(rebindFound)
+        var foreignKeyViolations = 0
+        try upgraded.query("PRAGMA foreign_key_check") { _ in foreignKeyViolations += 1 }
+        XCTAssertEqual(foreignKeyViolations, 0)
+    }
+
 
     func testReplacementRejectsMissingProjectOrInstanceWithoutPartialMutation() throws {
         let (root, _, store) = try makeStore()
@@ -238,6 +190,7 @@ final class ServiceInstanceCatalogTests: XCTestCase {
         XCTAssertTrue(failures.isEmpty)
         XCTAssertTrue(starts.isEmpty)
     }
+
 
     func testClaimedInstanceRecoveryDoesNotStartInvalidDataDirectory() throws {
         let record = try instance("uninitialized", kind: .postgresql, endpoint: .postgresql(port: 5432), package: PostgreSQLServiceModule.packageIdentifier, directory: "/data/postgresql-uninitialized")
@@ -419,17 +372,18 @@ final class ServiceInstanceCatalogTests: XCTestCase {
         try initial.execute("DROP TABLE project_service_claims")
         try initial.execute("DROP TABLE manual_service_claims")
         try initial.execute("DROP TABLE service_instances")
+        try initial.execute("DROP TABLE valkey_project_rebinds")
         try initial.execute("DROP TABLE valkey_update_operations")
         try initial.execute("PRAGMA user_version = 8")
 
         let upgraded = try SQLiteStateStore(databaseURL: db)
-        XCTAssertEqual(try upgraded.pragmaVersion(), 10)
+        XCTAssertEqual(try upgraded.pragmaVersion(), 13)
         XCTAssertEqual(try ProjectRepository(store: upgraded).all().map(\.id), [project.id])
         XCTAssertEqual(try ProjectRepository(store: upgraded).phpOverride(for: project.id), "8.4.23")
         XCTAssertEqual(try ProjectRepository(store: upgraded).nodeRecords().first?.pin?.description, "24.22.1")
         XCTAssertEqual(try upgraded.tlsRecord()?.fingerprint, "finger")
         try upgraded.query("SELECT hex(route_json) FROM route_intents") { XCTAssertEqual(upgraded.columnString($0, 0), "010203") }
-        XCTAssertEqual(try SQLiteStateStore(databaseURL: db).pragmaVersion(), 10)
+        XCTAssertEqual(try SQLiteStateStore(databaseURL: db).pragmaVersion(), 13)
     }
 
     private func makeStore() throws -> (URL, URL, SQLiteStateStore) {

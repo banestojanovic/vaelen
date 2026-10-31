@@ -30,7 +30,13 @@ public final class ProjectRepository: @unchecked Sendable {
         }) { _ in }
     }
     public func remove(canonicalPath: String) throws {
-        try store.query("DELETE FROM projects WHERE canonical_path = ?", bind: { store.bind(canonicalPath, to: $0, index: 1) }) { _ in }
+        try store.transaction {
+            var projectID: String?
+            try store.query("SELECT id FROM projects WHERE canonical_path = ?", bind: { store.bind(canonicalPath, to: $0, index: 1) }) { projectID = store.columnString($0, 0) }
+            guard let projectID else { return }
+            try store.execute("DELETE FROM valkey_project_rebinds WHERE project_id=?", bind: { store.bind(projectID, to: $0, index: 1) })
+            try store.execute("DELETE FROM projects WHERE id=?", bind: { store.bind(projectID, to: $0, index: 1) })
+        }
     }
     public func all() throws -> [LinkedProjectRecord] {
         var records = [LinkedProjectRecord]()

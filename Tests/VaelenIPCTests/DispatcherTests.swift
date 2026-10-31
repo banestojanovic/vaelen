@@ -283,6 +283,7 @@ private actor StartupRaceDNSHelper: PrivilegedDNSHelper {
 }
 
 final class DispatcherTests: XCTestCase {
+
     func testVerifiedRestoreSurvivesPartiallyFailedRollbackCleanup() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("restore-cleanup-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -916,7 +917,6 @@ final class DispatcherTests: XCTestCase {
         let snapshotResponse = await firstCore.dispatch(.init(method: .projectObservationSnapshot), handshaken: true).response
         guard case .projectObservationSnapshot(let snapshot)? = snapshotResponse.result else { return XCTFail("Expected snapshot") }
 
-        // A new dispatcher models a Core restart: its in-memory token cache is empty.
         let restartedCore = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 2), registry: registry)
         let staleResponse = await restartedCore.dispatch(.init(method: .projectStatus, params: .projectEnvironment(.init(selector: project.id?.rawValue.uuidString, workingDirectory: root.path, snapshotID: snapshot.snapshotID))), handshaken: true).response
         XCTAssertEqual(staleResponse.error?.code, .projectObservationSnapshotExpired)
@@ -1281,8 +1281,21 @@ final class DispatcherTests: XCTestCase {
         let record = try XCTUnwrap(fixture.module.projectBindingSnapshot().record)
         try repository.replaceProjectClaims([primary, secondary], materializing: [record], for: project)
         let intents = ServiceIntentStore(url: root.appendingPathComponent("service-intents.json"))
+        let dnsPath = root.appendingPathComponent("resolver/test").path
+        func isolatedPorts() -> StandardPortsCapability {
+            StandardPortsCapability(
+                privileged: ShutdownPortsFake(inspection: .init(anchorContent: nil, pfConfContent: nil), removals: ShutdownRemovalCounter()),
+                paths: .init(anchorPath: root.appendingPathComponent("anchor").path, pfConfPath: root.appendingPathComponent("pf.conf").path),
+                ledger: SystemModificationLedger(store: store),
+                portOccupied: { _ in false },
+                backendHealthy: { false }
+            )
+        }
+        func isolatedDNS() -> DNSCapability {
+            DNSCapability(helper: ShutdownTestDNSHelper(path: dnsPath), responder: ShutdownTestResponder(), port: 49174)
+        }
 
-        let firstCore = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 1), registry: registry, mailpit: fixture.module, serviceIntents: intents, serviceInstances: repository)
+        let firstCore = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 1), registry: registry, mailpit: fixture.module, dns: isolatedDNS(), ports: isolatedPorts(), serviceIntents: intents, serviceInstances: repository)
         await firstCore.restoreServicesOnStartup()
         let firstStatusResponse = await firstCore.dispatch(IPCRequest(method: .status), handshaken: true)
         guard case .status = firstStatusResponse.response.result else { return XCTFail("expected first Core status") }
@@ -1294,12 +1307,12 @@ final class DispatcherTests: XCTestCase {
         XCTAssertEqual(try repository.instance(record.id), record)
 
         let firstShutdown = await firstCore.shutdownForParentExit()
-        XCTAssertTrue(firstShutdown.completed)
+        XCTAssertTrue(firstShutdown.completed, "\(firstShutdown.components)")
         XCTAssertEqual(fixture.module.status().state, .stopped)
 
         let restartedModule = MailpitModule(layout: layout, configuration: fixture.configuration)
         activeModule = restartedModule
-        let restartedCore = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 2), registry: registry, mailpit: restartedModule, serviceIntents: intents, serviceInstances: repository)
+        let restartedCore = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 2), registry: registry, mailpit: restartedModule, dns: isolatedDNS(), ports: isolatedPorts(), serviceIntents: intents, serviceInstances: repository)
         await restartedCore.restoreServicesOnStartup()
         let restartedStatusResponse = await restartedCore.dispatch(IPCRequest(method: .status), handshaken: true)
         guard case .status = restartedStatusResponse.response.result else { return XCTFail("expected restarted Core status") }
@@ -1310,7 +1323,7 @@ final class DispatcherTests: XCTestCase {
         XCTAssertEqual(try repository.instance(record.id), record)
 
         let finalShutdown = await restartedCore.shutdownForParentExit()
-        XCTAssertTrue(finalShutdown.completed)
+        XCTAssertTrue(finalShutdown.completed, "\(finalShutdown.components)")
         XCTAssertEqual(restartedModule.status().state, .stopped)
     }
 
@@ -1415,7 +1428,6 @@ final class DispatcherTests: XCTestCase {
         guard case .status(let status) = coreStatus.response.result else { return XCTFail("missing Core status") }
         XCTAssertEqual(status.serviceIssues?["caddy"], "notRunning")
 
-        // The ordinary explicit Start remains a retry path after a block.
         let retry = await dispatcher.dispatch(IPCRequest(method: .routingStart), handshaken: true)
         XCTAssertNil(retry.response.error)
         let attemptsAfterRetry = await router.attemptCount()
@@ -1428,9 +1440,7 @@ final class DispatcherTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let layout = VaelenFilesystemLayout(rootURL: root.appendingPathComponent("support"), logsDirectoryURL: root.appendingPathComponent("logs"))
         let manifestURL = root.appendingPathComponent("manifest.json")
-        // Artifact URLs must satisfy the product's HTTPS-and-allowlist rule even
-        // though this test injects the transfer, so the injected transport is
-        // reached for a permitted URL and never for a rejected one.
+
         let artifacts = ["cli": PHPArtifact(file: "cli.tar.gz", url: PHPPackageProvider.artifactURL(version: "8.4.23", kind: "cli"), sha256: String(repeating: "a", count: 64)), "fpm": PHPArtifact(file: "fpm.tar.gz", url: PHPPackageProvider.artifactURL(version: "8.4.23", kind: "fpm"), sha256: String(repeating: "b", count: 64))]
         let manifest = PHPManifest(schemaVersion: 1, module: "php", phpVersion: "8.4.23", platform: "macos", architecture: "arm64", artifacts: artifacts, verification: .init(algorithm: "sha256", authenticity: "trusted-vaelen-release-manifest"))
         try JSONEncoder().encode(manifest).write(to: manifestURL)
@@ -1473,6 +1483,8 @@ final class DispatcherTests: XCTestCase {
         XCTAssertEqual(module.operationState()?.phase, .failed)
         XCTAssertFalse(FileManager.default.fileExists(atPath: layout.stagingDirectoryURL.path) && ((try? FileManager.default.contentsOfDirectory(atPath: layout.stagingDirectoryURL.path).isEmpty) == false), "staging artifacts must be cleaned")
     }
+
+
 
     func testNodeInstallShutdownWaitsForStagingCleanup() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("node-dispatch-shutdown-\(UUID().uuidString)")
@@ -1525,9 +1537,7 @@ final class DispatcherTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let layout = VaelenFilesystemLayout(rootURL: root.appendingPathComponent("support"), logsDirectoryURL: root.appendingPathComponent("logs"))
         let manifestURL = root.appendingPathComponent("manifest.json")
-        // Artifact URLs must satisfy the product's HTTPS-and-allowlist rule even
-        // though this test injects the transfer, so the injected transport is
-        // never reached for a rejected URL.
+
         let artifacts = ["cli": PHPArtifact(file: "cli.tar.gz", url: PHPPackageProvider.artifactURL(version: "8.4.23", kind: "cli"), sha256: String(repeating: "a", count: 64)), "fpm": PHPArtifact(file: "fpm.tar.gz", url: PHPPackageProvider.artifactURL(version: "8.4.23", kind: "fpm"), sha256: String(repeating: "b", count: 64))]
         let manifest = PHPManifest(schemaVersion: 1, module: "php", phpVersion: "8.4.23", platform: "macos", architecture: "arm64", artifacts: artifacts, verification: .init(algorithm: "sha256", authenticity: "trusted-vaelen-release-manifest"))
         try JSONEncoder().encode(manifest).write(to: manifestURL)
@@ -2489,16 +2499,13 @@ while True:
         _ = try await registry.park(path: root)
         let dispatcher = try CoreRequestDispatcher(runtime: CoreRuntime(version: "0.0.1-dev", pid: 1), registry: registry)
 
-        // Precondition: Slice 4 discovery recognizes the parked folder as a discovered (unlinked) project.
         let listed = await dispatcher.dispatch(IPCRequest(method: .projectList, params: .listProjects(.init())), handshaken: true)
         guard case .projectList(let listedResult) = listed.response.result else { return XCTFail("combined project list unavailable") }
         XCTAssertEqual(listedResult.projects.first(where: { $0.name == "discovered" })?.registration, "discovered")
 
-        // Read-only environment remains observable for discovered projects.
         let status = await dispatcher.dispatch(IPCRequest(method: .projectStatus, params: .projectEnvironment(.init(selector: "discovered", workingDirectory: root.path))), handshaken: true)
         XCTAssertNil(status.response.error)
 
-        // Reconciliation stays gated to explicitly linked projects.
         let result = await dispatcher.dispatch(IPCRequest(method: .projectActivate, params: .projectEnvironment(.init(selector: "discovered", workingDirectory: root.path))), handshaken: true)
 
         XCTAssertEqual(result.response.error?.code, .invalidRequest)

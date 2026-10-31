@@ -114,6 +114,7 @@ public actor CoreRequestDispatcher {
     private var routeIntents: [RouteID: RouteIntent]
     private var parkRouteMonitorTask: Task<Void, Never>?
     private var shutdownBegun = false
+    private var parentExitRequested = false
     private struct ServiceDataBackupPreview {
         let expiresAt: Date
         let bundlePath: String
@@ -171,7 +172,7 @@ public actor CoreRequestDispatcher {
     public func dispatch(_ request: IPCRequest, handshaken: Bool) async -> (response: IPCResponse, handshaken: Bool) {
         if request.knownMethod == .shutdown {
             guard !serviceDataBackupInFlight else {
-                return (.init(id: request.id, error: .init(code: .invalidRequest, message: "A service data backup or restore is in progress. Retry shutdown after it finishes.")), handshaken)
+                return (.init(id: request.id, error: .init(code: .invalidRequest, message: "A service data backup is in progress. Retry shutdown after it finishes.")), handshaken)
             }
             guard handshaken else {
                 return (.init(id: request.id, error: .init(code: .invalidRequest, message: "Handshake is required before shutdown.")), false)
@@ -179,17 +180,17 @@ public actor CoreRequestDispatcher {
             shutdownBegun = true
             return (.init(id: request.id, result: .shutdown(await performShutdownOnce())), true)
         }
-        if shutdownBegun && request.knownMethod != .status && request.knownMethod != .handshake && request.knownMethod != .phpOperation {
+        if (shutdownBegun || parentExitRequested) && request.knownMethod != .status && request.knownMethod != .handshake && request.knownMethod != .phpOperation {
             return (.init(id: request.id, error: .init(code: .invalidRequest, message: "Core shutdown is in progress. Retry after cleanup completes.")), handshaken)
         }
         return await dispatchRequest(request, handshaken: handshaken)
     }
 
-    /// Used by the Core's parent-liveness monitor when the GUI disappears
-    /// without completing its normal IPC Quit handshake.
     public func shutdownForParentExit() async -> CoreShutdownResponse {
+        parentExitRequested = true
         while serviceDataBackupInFlight { try? await Task.sleep(nanoseconds: 50_000_000) }
         shutdownBegun = true
+        parentExitRequested = false
         return await performShutdownOnce()
     }
 
@@ -221,6 +222,9 @@ public actor CoreRequestDispatcher {
         guard handshaken else {
             return (.init(id: request.id, error: .init(code: .invalidRequest, message: "Handshake is required before other requests.")), false)
         }
+        if (shutdownBegun || parentExitRequested) && method != .status && method != .handshake && method != .phpOperation {
+            return (.init(id: request.id, error: .init(code: .invalidRequest, message: "Core shutdown is in progress. Retry after cleanup completes.")), handshaken)
+        }
         let isBackup = method == .serviceDataBackup
         let isConflictingMutation = !isBackup && conflictsWithServiceDataBackup(method, params: request.params)
         if isBackup {
@@ -241,7 +245,7 @@ public actor CoreRequestDispatcher {
         if requiresStartupRecoveryBarrier(method, params: request.params), let restorationTask {
             await restorationTask.value
         }
-        if shutdownBegun && method != .status && method != .handshake && method != .phpOperation {
+        if (shutdownBegun || parentExitRequested) && method != .status && method != .handshake && method != .phpOperation {
             return (.init(id: request.id, error: .init(code: .invalidRequest, message: "Core shutdown is in progress. Retry after cleanup completes.")), handshaken)
         }
         do {
@@ -250,10 +254,7 @@ public actor CoreRequestDispatcher {
                 let params = try request.params?.decode(NodeCommandParams.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "Node parameters are required.") }()
                 return (.init(id: request.id, result: .nodeCommand(.init(try await nodeCommand(params.nodeRequest)))), true)
             case .status:
-                // The GUI uses this response to leave its bootstrap/loading
-                // presentation. Do not publish saved desired state before the
-                // one-shot autostart pass has settled, or the immediately
-                // following service probes can be cached as a false Retry.
+
                 if let restorationTask { await restorationTask.value }
                 let savedIntents = try? serviceIntents.enabledServices()
                 let issues = serviceIntents.failures()
@@ -537,12 +538,7 @@ public actor CoreRequestDispatcher {
                 }; return (.init(id: request.id, result: .phpVersions(.init(available: (try? module.availableVersions()) ?? [], installed: module.installedVersions().map(PHPPackageWire.init), default: module.defaultVersion()))), true)
             case .phpUpdate:
                 let module = try phpModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "PHP version is required.") }()
-                // Install, settings carry-over, default handover, runtime start,
-                // and route convergence all happen off the dispatcher executor so
-                // status, progress, navigation and Quit stay responsive — but
-                // inside one package-operation reservation, so the operation
-                // stays observably pending through convergence and no other
-                // package work or shutdown can race unfinished work.
+
                 let result = try await withPHPPackageOperation {
                     try await self.performPHPUpdate(module: module, params: params)
                 }
@@ -795,7 +791,7 @@ public actor CoreRequestDispatcher {
         switch method {
         case .projectLink, .projectUnlink, .projectAdoptionApply, .projectActivate, .projectDown,
              .mysqlInstall, .mysqlRemove, .mysqlUse, .mysqlInitialize, .mysqlStart, .mysqlStop,
-             .mailpitStart, .mailpitStop:
+            .mailpitStart, .mailpitStop:
             return true
         case .serviceInstanceLifecycle:
             guard let params, let lifecycle = try? params.decode(ServiceInstanceLifecycleRequest.self) else { return true }
@@ -869,6 +865,7 @@ public actor CoreRequestDispatcher {
             return ServiceDataBackupResult(backupAction: .apply, recoveryPath: restored.recoveryPath, retainedRollbackPath: restored.retainedRollbackPath)
         }
     }
+
 
     nonisolated static func installVerifiedServiceData(from stage: URL, replacing target: URL, rollback: URL, expectedCurrentDigest: String, expectedRestoredDigest: String, removeRollback: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) throws -> String? {
         guard try ServiceDataBackupStore.digestTree(target) == expectedCurrentDigest else { throw ServiceDataBackupError.targetChanged }
@@ -1121,9 +1118,7 @@ public actor CoreRequestDispatcher {
     private(set) var lastPHPDefaultSwitchTimings: [String: Double] = [:]
 
     private func selectDefaultAndReconcile(module: PHPModule, version: String) async throws -> PHPDefaultSelectionResult {
-        // Provider validation/startup is synchronous. Detach it so this actor
-        // can continue serving status, progress and Quit. Keep the operation
-        // reservation through routing reconciliation so Quit waits safely.
+
         let catalog = try await Task.detached { try module.selectDefault(requestedVersion: version) }.value
         try serviceIntents.set("php:\(version)", enabled: true)
         let reconcileStarted = ContinuousClock.now
@@ -1137,8 +1132,6 @@ public actor CoreRequestDispatcher {
         return PHPDefaultSelectionResult(catalog: catalog, projectIssues: issues, routingIssues: failures.filter { $0.hasPrefix("Routing:") })
     }
 
-    /// Projects whose FastCGI target inherits the PHP default, reported with the
-    /// convergence failures that concern them.
     private func phpProjectIssues(from failures: [String]) async -> [PHPDefaultProjectIssue] {
         let projects = (try? await registry.linkedProjects()) ?? []
         return projects.compactMap { project in
@@ -1148,27 +1141,18 @@ public actor CoreRequestDispatcher {
         }
     }
 
-    /// Converge inherited project routes after a PHP default change.
-    ///
-    /// Only projects that inherit the default are touched. Projects with an
-    /// explicit PHP pin are left resolving to the version their user chose.
     private func reconcileInheritedPHPRoutes(failures: inout [String]) async -> Bool {
         let reconcileStarted = ContinuousClock.now
         let projects = (try? await registry.linkedProjects()) ?? []
         let overrides = (try? await registry.phpOverrides()) ?? [:]
         let inheritedProjects = projects.filter { $0.id.map { overrides[$0] == nil } == true }
         let scanFinished = ContinuousClock.now
-        // A failure to observe the existing state must not be reported as a
-        // converged route set.
+
         guard let observations = try? await collectProjectReportObservations() else {
             failures.append("Routing: Vaelen could not observe current project routes; retry the update")
             return false
         }
-        // A default change only converges inherited FastCGI targets. Running
-        // full project activation repeatedly re-observed every service and
-        // reloaded the entire Caddy configuration for each individual route.
-        // Take one planning observation, preserve transition provenance, then
-        // apply and verify the complete route set once.
+
         var changed = [(Project, RouteID)]()
         for project in inheritedProjects {
             guard let id = project.id else { continue }
@@ -1220,31 +1204,16 @@ public actor CoreRequestDispatcher {
         return failures.isEmpty
     }
 
-    /// Post-update convergence: persist the new start intent and converge
-    /// inherited routes, reporting partial success when a step fails after the
-    /// replacement is already installed.
-    /// The full update inside one reservation: package work with its operation
-    /// held open, then convergence, then a single terminal operation state.
     private func performPHPUpdate(module: PHPModule, params: PHPVersionRequest) async throws -> PHPUpdateResult {
         _ = try? await Task.detached { try module.refreshCatalogIfNeeded() }.value
-        // Dependency pre-check before any mutation: an exact-version project pin
-        // or a persisted route that the update cannot move must refuse the update
-        // with specifics, never silently migrate pins or strand routes.
+
         try await refusePinnedOrServingUpdateSource(module: module, params: params)
         let outcome = try await Task.detached { try module.update(requestedVersion: params.version, sourceVersion: params.sourceVersion, holdOpenOnSuccess: true) }.value
-        // Convergence: persist the new start intent, converge inherited
-        // routes, and report partial success honestly.
+
         let convergence = await convergeAfterPHPUpdate(outcome: outcome, module: module)
         return PHPUpdateResult(outcome: outcome, convergence: convergence.converged, convergenceError: convergence.failure)
     }
 
-    /// Refuse an update whose source is still required, before anything mutates.
-    ///
-    /// Exact-version pins are never migrated by an update: the user migrates
-    /// projects explicitly. Routes the update cannot move — orphaned intents, or
-    /// intents of pinned projects — must not be left dialling a removed runtime.
-    /// Associated routes of unpinned projects converge onto the replacement
-    /// during the update, so they are not blockers.
     private func refusePinnedOrServingUpdateSource(module: PHPModule, params: PHPVersionRequest) async throws {
         guard let source = try? module.updateSourceCandidate(target: params.version, sourceVersion: params.sourceVersion) else { return }
         let overrides = (try? await registry.phpOverrides()) ?? [:]
@@ -1258,8 +1227,7 @@ public actor CoreRequestDispatcher {
                 throw PHPModuleError.invalidUpdateSource("PHP \(source.version) cannot be updated because explicitly pinned projects still require it: \(pinned.joined(separator: ", ")). Change those projects to PHP \(params.version) or the default first, then update again.")
             }
         }
-        // Routes that would still dial the source after the update: orphaned
-        // intents no project owns, which convergence cannot move.
+
         let sourceSocket = (try? module.status(requestedVersion: source.version))?.socket
         if let sourceSocket {
             let expected = URL(fileURLWithPath: sourceSocket).standardizedFileURL.path
@@ -1277,19 +1245,16 @@ public actor CoreRequestDispatcher {
     }
 
     private func convergeAfterPHPUpdate(outcome: PHPUpdateOutcome, module: PHPModule) async -> (converged: [String], failure: String?) {
-        // The package is installed; follow-up work now owns the operation until
-        // it is reported complete or partial.
+
         module.beginPostInstallConvergence(targetVersion: outcome.version)
         var converged: [String] = []
         var failures: [String] = []
-        // The replacement inherits the replaced runtime's start intent only when
-        // that runtime was meant to be running.
+
         if outcome.wasRunning || outcome.isRunning {
             do { try serviceIntents.set("php:\(outcome.version)", enabled: true); converged.append("intents") }
             catch { failures.append("start intent: \(error.localizedDescription)") }
         }
-        // Convergence must be verified, not assumed. Ask for the inherited-route pass
-        // and only claim success when it reports no unresolved project.
+
         if outcome.isDefault {
             await reconcileInheritedPHPRoutes(failures: &failures)
             if failures.isEmpty { converged.append("routes") }
@@ -1298,13 +1263,10 @@ public actor CoreRequestDispatcher {
         if failure != nil {
             logger.warning("PHP \(outcome.version, privacy: .public) installed but convergence reported: \(failure!, privacy: .public)")
         }
-        // Replacement cleanup runs only after verified convergence. The source
-        // stays installed while anything is incomplete; nothing is deleted
-        // prematurely and complete success is never reported when cleanup failed.
+
         if failure == nil, let replaced = outcome.replacedVersion {
             do {
-                // A pin created mid-update wins over cleanup: keep the runtime
-                // rather than strand the project that now requires it.
+
                 let pinnedNow = (try? await registry.phpOverrides())?.values.contains(replaced) ?? false
                 guard !pinnedNow else {
                     throw PHPModuleError.invalidUpdateSource("PHP \(replaced) became pinned while updating; it was kept installed.")
@@ -1319,8 +1281,7 @@ public actor CoreRequestDispatcher {
                 logger.warning("PHP \(outcome.version, privacy: .public) installed but cleanup reported: \(error.localizedDescription, privacy: .public)")
             }
         }
-        // One terminal operation state for the whole update: ready only when
-        // everything converged, otherwise the specific partial failure.
+
         module.finishPostInstallConvergence(targetVersion: outcome.version, failure: failure)
         return (converged, failure)
     }
@@ -1368,8 +1329,7 @@ public actor CoreRequestDispatcher {
                 }
                 recognizedPathsByParent[parked.rootPath.string] = childPaths
             } catch {
-                // A failed or partial scan is never evidence that prior children
-                // disappeared. Preserve all owned routes for this parent.
+
                 issues.append("Could not completely scan \(parked.rootPath.string); its park-owned routes were left unchanged: \(error)")
                 logger.error("Parked project scan failed for \(parked.rootPath.string, privacy: .public): \(String(describing: error), privacy: .public)")
             }
@@ -1386,8 +1346,6 @@ public actor CoreRequestDispatcher {
             }
         }
 
-        // Existing explicit routes are never adopted. Existing park-owned routes
-        // are also left byte-for-byte intact, including their TLS mode.
         let currentRoutes = routeIntents.values.sorted { $0.route.hostname < $1.route.hostname }
         let staleIDs = Set(staleOwnerships.map(\.routeID))
         var ownershipByChild = Dictionary(grouping: ownerships, by: { "\($0.parentPath)\u{0}\($0.childPath)" })
@@ -1407,9 +1365,7 @@ public actor CoreRequestDispatcher {
                 if let id = candidate.project.id?.rawValue, intent.projectID == id { return true }
                 if let path = intent.projectPath,
                    URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path == candidate.childPath { return true }
-                // A matching document root is not route ownership. Explicit or
-                // legacy routes without project metadata must remain independent;
-                // hostname collision handling below leaves them untouched.
+
                 return false
             }
         }
@@ -1442,9 +1398,7 @@ public actor CoreRequestDispatcher {
                     let expectedRoot = URL(fileURLWithPath: candidate.childPath)
                         .appendingPathComponent(relativeRoot)
                         .standardizedFileURL.resolvingSymlinksInPath().path
-                    // An exact hostname+document-root route already serves this
-                    // child. Preserve it as explicit/legacy state; do not claim
-                    // park ownership or warn as if it belonged elsewhere.
+
                     if existingRoot == expectedRoot { continue }
                 }
                 if group.count > 1 {
@@ -1490,8 +1444,6 @@ public actor CoreRequestDispatcher {
             }
         }
 
-        // Persist new ownership before provider application so a Core crash can
-        // recover and reconcile the exact route on startup.
         for intent in additions {
             guard let candidate = candidates.first(where: { $0.hostname.caseInsensitiveCompare(intent.route.hostname) == .orderedSame && routesForChild($0).isEmpty }) else { continue }
             do {
@@ -1522,7 +1474,7 @@ public actor CoreRequestDispatcher {
                 issues.append("Park routes are saved, but routing could not apply the current plan: \(error)")
             }
         } else {
-            // Desired routes remain durable and will be applied when Caddy starts.
+
             providerReady = true
             if !additions.isEmpty || !removableOwnerships.isEmpty {
                 issues.append("Routing is not healthy; parked route changes are saved for the next router start.")
@@ -1579,9 +1531,7 @@ public actor CoreRequestDispatcher {
             do { try await router.reconcile(routes: desiredRoutes) }
             catch { throw IPCErrorPayload(code: .invalidRequest, message: "Unpark was not completed because owned routes could not be removed: \(error). The parent remains parked.") }
         }
-        // Do not relinquish ownership until provider changes have succeeded.
-        // If unpark fails, retry/restart must still know which routes belong to
-        // this parent.
+
         for ownership in preserved { try routeRepository.removeParkOwnership(routeID: ownership.routeID) }
         let removed = try routeRepository.removeParkOwnedRoutes(removable)
         for intent in removed { routeIntents.removeValue(forKey: intent.route.id) }
@@ -1594,23 +1544,16 @@ public actor CoreRequestDispatcher {
         startParkedProjectRouteMonitoring()
     }
 
-    /// Kick off one restoration pass without holding up the Core IPC actor.
-    /// Providers continue to report observed state; saved choices are never
-    /// treated as proof that a service is running.
     public func restoreServicesOnStartup() {
         guard !restorationStarted else { return }
         restorationStarted = true
         let intents = serviceIntents
-        let php = self.php, mysql = self.mysql, mailpit = self.mailpit, valkey = self.valkey
+        let php = self.php, mysql = self.mysql, mailpit = self.mailpit
         let router = self.router, dns = self.dns, ports = self.ports
         let projectServices = self.projectServiceBindings
         let routes = routeIntents.values.map(\.route)
         restorationTask = Task.detached { [weak self] in
-            // An overdue PHP provider check runs once on startup so a machine
-            // that was asleep or off when the twelve-hour interval elapsed still
-            // discovers newly published patches. It never blocks the interface:
-            // every request is already serviceable from the last usable catalog,
-            // and a failure simply leaves availability as cached.
+
             if let php {
                 try? await Task.detached { try php.refreshCatalogIfNeeded() }.value
             }
@@ -1650,8 +1593,7 @@ public actor CoreRequestDispatcher {
                     Logger(subsystem: "dev.vaelen.daemon", category: "service-restoration").error("Saved \(service, privacy: .public) service could not start: \(detail, privacy: .public)")
                 }
             }
-            // Restore local services before the router; PF forwarding is last
-            // because it requires a healthy Caddy backend.
+
             for item in enabled.sorted() where item.hasPrefix("php:") {
                 guard !Task.isCancelled else { return }
                 let version = String(item.dropFirst(4))
@@ -1662,8 +1604,6 @@ public actor CoreRequestDispatcher {
             guard !Task.isCancelled else { return }
             if enabled.contains("mailpit"), let mailpit { await note("mailpit") { _ = try mailpit.start() } }
             guard !Task.isCancelled else { return }
-            do { if let valkey { _ = try valkey.recoverInterruptedUpdates() } }
-            catch { Logger(subsystem: "dev.vaelen.daemon", category: "service-restoration").error("Interrupted Valkey update recovery could not be journaled: \(String(describing: error), privacy: .public)") }
             do {
                 let failures = try projectServices.recoverClaimedInstances()
                 let failedKeys = Set(failures.map(\.serviceKey))
@@ -1704,7 +1644,7 @@ public actor CoreRequestDispatcher {
         shutdownTask != nil && shutdownBegun && !shutdownRunInFlight && lastShutdownResponse != nil
     }
 
-    public func isShutdownInProgress() -> Bool { shutdownBegun }
+    public func isShutdownInProgress() -> Bool { shutdownBegun || parentExitRequested }
 
     private var lastShutdownResponse: CoreShutdownResponse?
 
@@ -1729,9 +1669,6 @@ public actor CoreRequestDispatcher {
             catch { outcomes.append(.init(component: name, succeeded: false, detail: String(describing: error))) }
         }
 
-        // Keep every subsystem available until each exact provider stop has
-        // returned. Continue after failures so one resistant service does not
-        // leave other owned resources running unnecessarily.
         if let php {
             let packages = php.installedVersions()
             if packages.isEmpty { outcomes.append(.init(component: "php-fpm", succeeded: true, detail: "No installed managed PHP runtimes.")) }
@@ -1804,7 +1741,6 @@ public actor CoreRequestDispatcher {
         shutdownTimingLogger.notice("SHUTDOWN_TIMING \(event, privacy: .public) epoch=\(timestamp, privacy: .public)")
     }
 
-
     private func phpModule() throws -> PHPModule { guard let php else { throw IPCErrorPayload(code: .internalError, message: "PHP distribution manifest is not configured.") }; return php }
 
     private func map(_ error: PHPModuleError) -> IPCErrorPayload {
@@ -1814,8 +1750,7 @@ public actor CoreRequestDispatcher {
         case .packageMissing(let version):
             return .init(code: .invalidRequest, message: "PHP \(version) is not an installed managed runtime.")
         case .invalidUpdateSource(let reason):
-            // The user's selected runtime cannot serve as the update source. Say
-            // so precisely rather than substituting a different runtime.
+
             return .init(code: .invalidRequest, message: "PHP update rejected: \(reason)")
         case .unsupportedVersion(let version):
             return .init(code: .invalidRequest, message: "PHP version \(version) is not supported.")
