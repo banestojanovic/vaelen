@@ -54,13 +54,24 @@ final class PHPProviderInstallUpdateTests: XCTestCase {
     /// publishes, at a real provider URL, with a digest of the real bytes.
     func testShippedCatalogPinsMatchRealProviderPackages() throws {
         let shipped = try Self.shippedCatalog()
+        let cache = ProviderArtifactCache.shared
+        let missingModern = shipped.manifests.filter { !PHPPackageProvider.isLegacyManifest($0) && !cache.hasArtifacts(version: $0.phpVersion) }
+        let missingLegacy = shipped.manifests.filter(PHPPackageProvider.isLegacyManifest).filter { manifest in
+            ["cli", "fpm"].contains { kind in
+                !FileManager.default.fileExists(atPath: Self.legacyArchive(version: manifest.phpVersion, kind: kind).path)
+            }
+        }
+        guard cache.hasPublishedFeed, missingModern.isEmpty, missingLegacy.isEmpty else {
+            let missing = (missingModern + missingLegacy).map(\.phpVersion).joined(separator: ", ")
+            throw XCTSkip("The verified provider cache is incomplete for the shipped-catalog byte check. Missing feed or archives for: \(missing.isEmpty ? "provider feed" : missing).")
+        }
         XCTAssertFalse(shipped.manifests.isEmpty, "The signed app must include PHP.")
         for manifest in shipped.manifests {
             XCTAssertTrue(FilePHPManifestLocation.isProviderBackedManifest(manifest), "\(manifest.phpVersion) is not a verified provider package.")
             if PHPPackageProvider.isLegacyManifest(manifest) {
                 for kind in ["cli", "fpm"] {
                     let name = "php-\(manifest.phpVersion)-\(kind)-macos-aarch64.tar.gz"
-                    let file = Self.repositoryRoot.appendingPathComponent(".build/php-provider/archive-v2/bulk/\(name)")
+                    let file = Self.legacyArchive(version: manifest.phpVersion, kind: kind)
                     XCTAssertEqual(try Self.sha256(file), manifest.artifacts[kind]?.sha256, "\(manifest.phpVersion) \(kind) digest does not match the archived provider bytes.")
                 }
             } else {
@@ -79,6 +90,14 @@ final class PHPProviderInstallUpdateTests: XCTestCase {
     /// a real FastCGI request, stop, removal, and verified-cache reinstall.
     func testArchivedLegacyPreparedPackagesUseTheFullManagedLifecycle() throws {
         let versions = ["8.0.30", "8.1.34"]
+        let missing = versions.flatMap { version in
+            ["cli", "fpm"].compactMap { kind in
+                FileManager.default.fileExists(atPath: Self.legacyArchive(version: version, kind: kind).path) ? nil : "\(version) \(kind)"
+            }
+        }
+        guard missing.isEmpty else {
+            throw XCTSkip("The legacy PHP provider cache needs these real archives for the full install/FPM lifecycle: \(missing.joined(separator: ", ")).")
+        }
         let all = try Self.shippedCatalog().manifests
         let cache = root.appendingPathComponent("archive-v2-cache", isDirectory: true)
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
@@ -89,7 +108,7 @@ final class PHPProviderInstallUpdateTests: XCTestCase {
             manifests.append(manifest)
             for kind in ["cli", "fpm"] {
                 let name = "php-\(version)-\(kind)-macos-aarch64.tar.gz"
-                let source = Self.repositoryRoot.appendingPathComponent(".build/php-provider/archive-v2/bulk/\(name)")
+                let source = Self.legacyArchive(version: version, kind: kind)
                 try FileManager.default.copyItem(at: source, to: cache.appendingPathComponent(manifest.artifacts[kind]!.file))
             }
         }
@@ -193,8 +212,15 @@ final class PHPProviderInstallUpdateTests: XCTestCase {
     /// settings. The superseded patch stays installed and runnable so an update
     /// is reversible; removing it is a separate, explicit action.
     func testUpdateToNewerProviderPatchPreservesSettingsAndDefault() throws {
+        let cache = ProviderArtifactCache.shared
+        guard cache.hasPublishedFeed else {
+            throw XCTSkip("The verified provider feed is required to select an older PHP package for this update lifecycle check.")
+        }
         let older = try Self.providerVersion(PreferringFamily: "8.4", ImmediatelyBelow: try Self.pinnedVersion(family: "8.4").phpVersion)
         let newer = try Self.pinnedVersion(family: "8.4")
+        guard cache.hasArtifacts(version: older.phpVersion), cache.hasArtifacts(version: newer.phpVersion) else {
+            throw XCTSkip("The verified provider cache needs PHP \(older.phpVersion) and \(newer.phpVersion) archives for this update lifecycle check.")
+        }
         XCTAssertGreaterThan(newer.phpVersion, older.phpVersion)
 
         module = PHPModule(layout: layout, location: Self.fixtureLocation(manifests: [older, newer], artifactBase: try ProviderArtifactCache.shared.flatDirectory()))
@@ -249,6 +275,10 @@ final class PHPProviderInstallUpdateTests: XCTestCase {
     /// recoverable in the same process.
     func testChecksumFailureLeavesNoPackageAndRecoveryNeedsNoRestart() throws {
         let pinned = try Self.pinnedVersion(family: "8.4")
+        let cache = ProviderArtifactCache.shared
+        guard cache.hasPublishedFeed, cache.hasArtifacts(version: pinned.phpVersion) else {
+            throw XCTSkip("The verified provider feed and PHP \(pinned.phpVersion) archives are required for this checksum and recovery check.")
+        }
         let tampered = PHPManifest(
             schemaVersion: 1, module: "php", phpVersion: pinned.phpVersion, platform: "macos", architecture: "arm64",
             build: pinned.build,
@@ -290,6 +320,12 @@ final class PHPProviderInstallUpdateTests: XCTestCase {
     func testRemovalAndReinstallationPreserveSettingsAndDefault() throws {
         let removable = try Self.pinnedVersion(family: "8.3")
         let defaultVersion = try Self.pinnedVersion(family: "8.4")
+        let cache = ProviderArtifactCache.shared
+        guard cache.hasPublishedFeed,
+              cache.hasArtifacts(version: removable.phpVersion),
+              cache.hasArtifacts(version: defaultVersion.phpVersion) else {
+            throw XCTSkip("The verified provider feed and PHP \(removable.phpVersion)/\(defaultVersion.phpVersion) archives are required for this real-package reinstall check.")
+        }
         module = PHPModule(layout: layout, location: Self.fixtureLocation(manifests: [removable, defaultVersion], artifactBase: try ProviderArtifactCache.shared.flatDirectory()))
 
         _ = try module.install(requestedVersion: removable.phpVersion)
@@ -336,6 +372,10 @@ final class PHPProviderInstallUpdateTests: XCTestCase {
 
     private static var repositoryRoot: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    }
+
+    private static func legacyArchive(version: String, kind: String) -> URL {
+        repositoryRoot.appendingPathComponent(".build/php-provider/archive-v2/bulk/php-\(version)-\(kind)-macos-aarch64.tar.gz")
     }
 
     private static func sha256(_ url: URL) throws -> String {

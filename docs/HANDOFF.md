@@ -3,7 +3,7 @@
 ## Current
 
 Updated 2026-10-31.
-Done: Step 0 archived the complete pre-trim tree on local branch `archive/valkey-recovery` at `843fb6c`. Removed Valkey update, RDB recovery, project rebind, and manifest editing paths while retaining Valkey lifecycle, `REDIS_*` bindings, shared stopped-service backups, and schema migrations. The Debug Settings fixture builds and opens Service Data (evidence: `artifacts/verification/step0-trim-20261031-retry`); focused lifecycle, inventory, project environment, and backup end-to-end tests pass. The full `Scripts/test.sh` run is blocked by missing and mismatched PHP provider cache artifacts, unrelated to Step 0.
+Done: Step 0 archived the complete pre-trim tree on local branch `archive/valkey-recovery` at `843fb6c`. Removed Valkey update, RDB recovery, project rebind, and manifest editing paths while retaining Valkey lifecycle, `REDIS_*` bindings, shared stopped-service backups, and schema migrations. The Debug Settings fixture builds and opens Service Data (evidence: `artifacts/verification/step0-trim-20261031-retry`); focused lifecycle, inventory, project environment, and backup end-to-end tests pass. Focused PHP provider suites pass with explicit skips when their verified feed or archives are absent; those real-package journeys remain unverified without the cache. Full `Scripts/test.sh --skip-update --disable-automatic-resolution` remains failing in `MySQLRuntimeLifecycleTests.testStartReadinessIsBoundedWhenMysqlAdminHangs` with `MySQL client command timed out`, reproduced by running that suite alone.
 Next: Step 1 in `docs/NEXT-PLAN.md` (workspace window and Mail).
 
 ## Cautions

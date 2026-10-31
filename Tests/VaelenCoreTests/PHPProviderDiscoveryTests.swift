@@ -487,6 +487,10 @@ final class PHPProviderDiscoveryTests: XCTestCase {
     /// different one. Each rejection names the actual problem.
     func testExplicitUpdateSourceIsValidatedRatherThanSubstituted() throws {
         let cache = ProviderArtifactCache.shared
+        guard cache.hasPublishedFeed,
+              ["8.4.23", "8.4.24", "8.3.33"].allSatisfy(cache.hasArtifacts(version:)) else {
+            throw XCTSkip("The verified provider cache needs its feed and PHP 8.4.23, 8.4.24, and 8.3.33 archives for this real-package update-source check.")
+        }
         let older = try cache.manifest(version: "8.4.23")
         let newer = try cache.manifest(version: "8.4.24")
         let otherFamily = try cache.manifest(version: "8.3.33")

@@ -37,6 +37,18 @@ public final class ProviderArtifactCache: @unchecked Sendable {
         return directory
     }
 
+    public var hasPublishedFeed: Bool {
+        FileManager.default.fileExists(atPath: root.appendingPathComponent("feed.json").path)
+    }
+
+    public func hasArtifacts(version: String) -> Bool {
+        let versionDirectory = root.appendingPathComponent(version, isDirectory: true)
+        return ["cli", "fpm"].allSatisfy { kind in
+            let name = PHPPackageProvider.artifactFile(version: version, kind: kind)
+            return FileManager.default.fileExists(atPath: versionDirectory.appendingPathComponent(name).path)
+        }
+    }
+
     /// Real SHA-256 digests of a version's verified packages.
     public func artifacts(version: String) throws -> [String: String] {
         let directory = directory(for: version)
