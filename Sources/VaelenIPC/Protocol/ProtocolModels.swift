@@ -634,12 +634,18 @@ public struct ProjectLogSourcesRequest: Codable, Equatable, Sendable { public le
 public struct ProjectLogSourceRequest: Codable, Equatable, Sendable { public let projectPath: String; public let relativePath: String; public init(projectPath: String, relativePath: String) { self.projectPath = projectPath; self.relativePath = relativePath } }
 public struct ProjectLogTailRequest: Codable, Equatable, Sendable { public let projectPath: String; public let relativePath: String; public let lines: Int; public let cursor: CoreLogCursor?; public init(projectPath: String, relativePath: String, lines: Int, cursor: CoreLogCursor? = nil) { self.projectPath = projectPath; self.relativePath = relativePath; self.lines = lines; self.cursor = cursor } }
 public struct ProjectDevProcessRequest: Codable, Equatable, Sendable {
+    public let selector: String?
+    public let workingDirectory: String
     public let command: ProjectDevProcessCommand
     public let action: ProjectDevProcessAction
     public init(selector: String?, workingDirectory: String, command: ProjectDevProcessCommand, action: ProjectDevProcessAction) {
+        self.selector = selector; self.workingDirectory = workingDirectory; self.command = command; self.action = action
+    }
+}
 public struct ProjectDevProcessResult: Codable, Equatable, Sendable {
     public let process: ProjectDevProcessSnapshot
     public init(process: ProjectDevProcessSnapshot) { self.process = process }
+}
 public struct LogsCatalogResult: Codable, Equatable, Sendable { public let logs: [CoreLogEntry]; public init(logs: [CoreLogEntry]) { self.logs = logs } }
 public struct ProjectLogsCatalogResult: Codable, Equatable, Sendable { public let projectLogs: [CoreLogEntry]; public init(projectLogs: [CoreLogEntry]) { self.projectLogs = projectLogs } }
 public struct ProjectLogSourceResult: Codable, Equatable, Sendable { public let source: CoreLogEntry; public init(source: CoreLogEntry) { self.source = source } }
