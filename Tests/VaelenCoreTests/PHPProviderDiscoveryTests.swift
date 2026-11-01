@@ -80,6 +80,21 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         XCTAssertEqual(body, PHPArtifactRedirectProtocol.payload)
     }
 
+    func testProviderMetadataFetchTimesOutWhenSessionNeverCompletes() {
+        UnresponsivePHPMetadataProtocol.reset()
+        var request = URLRequest(url: URL(string: "https://dl.static-php.dev/hang")!)
+        request.timeoutInterval = 0.1
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [UnresponsivePHPMetadataProtocol.self]
+        let startedAt = Date()
+
+        XCTAssertThrowsError(try PHPMetadataRequest.fetch(request: request, allowedHosts: ["dl.static-php.dev"], configuration: configuration)) { error in
+            XCTAssertEqual((error as? URLError)?.code, .timedOut)
+        }
+        XCTAssertEqual(UnresponsivePHPMetadataProtocol.startCount, 1)
+        XCTAssertLessThan(Date().timeIntervalSince(startedAt), 2)
+    }
+
     func testProviderMetadataRedirectRejectsLicenseRedirectOutsideAllowlist() {
         assertMetadataRedirectRefused("https://dl.static-php.dev/redirect?target=https%3A%2F%2Foutside.invalid%2Fbody", allowedHosts: PHPPackageProvider.artifactHosts, forbiddenHost: "outside.invalid", expectedIntermediateHost: "dl.static-php.dev")
     }
@@ -715,5 +730,18 @@ private final class PHPArtifactRedirectProtocol: URLProtocol, @unchecked Sendabl
         }
     }
 
+    override func stopLoading() {}
+}
+
+private final class UnresponsivePHPMetadataProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var starts = 0
+
+    static var startCount: Int { lock.lock(); defer { lock.unlock() }; return starts }
+    static func reset() { lock.lock(); starts = 0; lock.unlock() }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { Self.lock.lock(); Self.starts += 1; Self.lock.unlock() }
     override func stopLoading() {}
 }

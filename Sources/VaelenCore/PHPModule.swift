@@ -1271,15 +1271,20 @@ enum PHPMetadataRequest {
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         let box = PHPRemoteResultBox()
         let semaphore = DispatchSemaphore(value: 0)
-        session.dataTask(with: request) { data, response, error in
+        let task = session.dataTask(with: request) { data, response, error in
             if let data, let response = response as? HTTPURLResponse,
                let url = response.url, delegate.permits(URLRequest(url: url)) {
                 box.set(.success((data, response)))
             }
             else { box.set(.failure(error ?? PHPModuleError.catalogUnavailable("unreachable"))) }
             semaphore.signal()
-        }.resume()
-        semaphore.wait()
+        }
+        task.resume()
+        guard semaphore.wait(timeout: .now() + request.timeoutInterval) == .success else {
+            task.cancel()
+            session.invalidateAndCancel()
+            throw URLError(.timedOut)
+        }
         session.finishTasksAndInvalidate()
         let (data, response): (Data, HTTPURLResponse?)
         do { (data, response) = try box.get()!.get() } catch { throw error }
