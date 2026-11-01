@@ -23,6 +23,8 @@
 		B00000000000000000000001 /* SettingsNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000002 /* SettingsNavigation.swift */; };
 		B00000000000000000000005 /* ServiceSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000006 /* ServiceSettingsView.swift */; };
 		B00000000000000000000007 /* ManagedLogsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000008 /* ManagedLogsWindow.swift */; };
+		B00000000000000000000009 /* WorkspaceWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000010 /* WorkspaceWindow.swift */; };
+		B00000000000000000000011 /* MailWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000012 /* MailWorkspaceView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -42,6 +44,8 @@
 		B00000000000000000000002 /* SettingsNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsNavigation.swift; sourceTree = "<group>"; };
 		B00000000000000000000006 /* ServiceSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceSettingsView.swift; sourceTree = "<group>"; };
 		B00000000000000000000008 /* ManagedLogsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedLogsWindow.swift; sourceTree = "<group>"; };
+		B00000000000000000000010 /* WorkspaceWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceWindow.swift; sourceTree = "<group>"; };
+		B00000000000000000000012 /* MailWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailWorkspaceView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -75,6 +79,8 @@
 				B00000000000000000000002 /* SettingsNavigation.swift */,
 				B00000000000000000000006 /* ServiceSettingsView.swift */,
 				B00000000000000000000008 /* ManagedLogsWindow.swift */,
+				B00000000000000000000010 /* WorkspaceWindow.swift */,
+				B00000000000000000000012 /* MailWorkspaceView.swift */,
 				A00000000000000000000018 /* CoreProcessManager.swift */,
 				A00000000000000000000043 /* Brand */,
 				A00000000000000000000017 /* Assets.xcassets */,
@@ -207,7 +213,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		A00000000000000000000030 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( A00000000000000000000001 /* VaelenApp.swift in Sources */, A00000000000000000000008 /* CoreProcessManager.swift in Sources */, A00000000000000000000024 /* PopoverViews.swift in Sources */, A00000000000000000000026 /* ProjectsViews.swift in Sources */, A00000000000000000000028 /* ServicesViews.swift in Sources */, A0000000000000000000002A /* AppModel.swift in Sources */, B00000000000000000000001 /* SettingsNavigation.swift in Sources */, B00000000000000000000005 /* ServiceSettingsView.swift in Sources */, B00000000000000000000007 /* ManagedLogsWindow.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000030 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( A00000000000000000000001 /* VaelenApp.swift in Sources */, A00000000000000000000008 /* CoreProcessManager.swift in Sources */, A00000000000000000000024 /* PopoverViews.swift in Sources */, A00000000000000000000026 /* ProjectsViews.swift in Sources */, A00000000000000000000028 /* ServicesViews.swift in Sources */, A0000000000000000000002A /* AppModel.swift in Sources */, B00000000000000000000001 /* SettingsNavigation.swift in Sources */, B00000000000000000000005 /* ServiceSettingsView.swift in Sources */, B00000000000000000000007 /* ManagedLogsWindow.swift in Sources */, B00000000000000000000009 /* WorkspaceWindow.swift in Sources */, B00000000000000000000011 /* MailWorkspaceView.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */

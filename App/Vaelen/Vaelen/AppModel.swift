@@ -41,6 +41,10 @@ final class AppModel {
     }
 
     private(set) var state: State = .connecting
+    var mailpitStatus: MailpitStatus? {
+        guard case .running(_, _, _, _, _, _, _, _, let mailpit) = state else { return nil }
+        return mailpit
+    }
     let managedLogViewer = ManagedLogViewerModel(client: CoreManagedLogsClient())
     private(set) var serviceReadiness: CoreServiceReadiness = .checking
     private(set) var earlyProjectList: [ProjectWire]?

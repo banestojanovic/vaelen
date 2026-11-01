@@ -39,12 +39,22 @@ struct VaelenApp: App {
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unifiedCompact)
 
+        Window("Workspace", id: "workspace") {
+            WorkspaceWindow(model: model)
+        }
+        .defaultSize(width: 1_080, height: 720)
+        .windowResizability(.contentMinSize)
+        .windowToolbarStyle(.unifiedCompact)
+
         Window("Service Logs", id: "service-logs") {
             ManagedLogsWindow(model: model.managedLogViewer)
         }
         .defaultSize(width: 820, height: 560)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandMenu("Workspace") {
+                WorkspaceMenuCommand()
+            }
             CommandGroup(replacing: .appSettings) {
                 SettingsMenuCommand()
             }

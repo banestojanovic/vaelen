@@ -180,6 +180,7 @@ struct StatusView: View {
 
     private enum FooterControl: Hashable {
         case refresh
+        case workspace
         case settings
         case quit
     }
@@ -281,6 +282,19 @@ struct StatusView: View {
                     .onHover { hoveredFooterControl = $0 ? .refresh : nil }
                     .accessibilityHint("Refresh Vaelen state")
                 Spacer()
+                Button {
+                    SettingsWindowActivation.openWorkspace { openWindow(id: "workspace") }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "rectangle.split.2x1")
+                        Text("Workspace")
+                    }
+                    .contentShape(Rectangle())
+                }
+                .controlSize(.small)
+                .buttonStyle(PopoverFooterControlStyle(isEmphasized: footerControlIsHighlighted(.workspace)))
+                .focused($focusedFooterControl, equals: .workspace)
+                .onHover { hoveredFooterControl = $0 ? .workspace : nil }
                 Button { presentSettings() } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "gearshape")
@@ -544,6 +558,7 @@ private struct PopoverFooterControlStyle: ButtonStyle {
 @MainActor
 enum SettingsWindowActivation {
     private static var closeObserver: NSObjectProtocol?
+    private static var workspaceCloseObserver: NSObjectProtocol?
 
     static func openSettings(_ openSettings: () -> Void) {
         NSApplication.shared.setActivationPolicy(.regular)
@@ -553,16 +568,32 @@ enum SettingsWindowActivation {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { bringForward() }
     }
 
+    static func openWorkspace(_ openWorkspace: () -> Void) {
+        NSApplication.shared.setActivationPolicy(.regular)
+        activateApplication()
+        openWorkspace()
+        DispatchQueue.main.async { bringWorkspaceForward() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { bringWorkspaceForward() }
+    }
+
     static func activateApplication() {
         NSApplication.shared.activate(ignoringOtherApps: true)
         _ = NSRunningApplication.current.activate(options: [.activateAllWindows])
     }
 
     static func restoreMenuBarOnlyActivation() {
+        let hasVisibleWindow = NSApplication.shared.windows.contains {
+            $0.isVisible && ($0.title.localizedCaseInsensitiveContains("Settings") || $0.title.localizedCaseInsensitiveContains("Workspace"))
+        }
+        guard !hasVisibleWindow else { return }
         NSApplication.shared.setActivationPolicy(.accessory)
         if let observer = closeObserver {
             NotificationCenter.default.removeObserver(observer)
             closeObserver = nil
+        }
+        if let observer = workspaceCloseObserver {
+            NotificationCenter.default.removeObserver(observer)
+            workspaceCloseObserver = nil
         }
     }
 
@@ -571,11 +602,7 @@ enum SettingsWindowActivation {
             $0.isVisible && $0.title.localizedCaseInsensitiveContains("Settings")
         }) else { return }
         if window.isMiniaturized { window.deminiaturize(nil) }
-        // A menu-bar-only application has accessory activation policy, which
-        // permits the window to order above another app but does not make it
-        // the active application. Temporarily use normal application
-        // activation while the user-owned Settings window is open, restoring
-        // the menu-bar-only policy when that window closes.
+
         NSApplication.shared.setActivationPolicy(.regular)
         if closeObserver == nil {
             closeObserver = NotificationCenter.default.addObserver(
@@ -593,6 +620,27 @@ enum SettingsWindowActivation {
         window.makeKeyAndOrderFront(nil)
         activateApplication()
     }
+
+    private static func bringWorkspaceForward() {
+        guard let window = NSApplication.shared.windows.first(where: {
+            $0.isVisible && $0.title.localizedCaseInsensitiveContains("Workspace")
+        }) else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSApplication.shared.setActivationPolicy(.regular)
+        if workspaceCloseObserver == nil {
+            workspaceCloseObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: window,
+                queue: .main
+            ) { _ in
+                Task { @MainActor in restoreMenuBarOnlyActivation() }
+            }
+        }
+        window.orderFrontRegardless()
+        activateApplication()
+        window.makeKeyAndOrderFront(nil)
+        activateApplication()
+    }
 }
 
 struct SettingsMenuCommand: View {
@@ -603,6 +651,16 @@ struct SettingsMenuCommand: View {
             SettingsWindowActivation.openSettings { openWindow(id: "settings") }
         }
         .keyboardShortcut(",", modifiers: .command)
+    }
+}
+
+struct WorkspaceMenuCommand: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Open Workspace") {
+            SettingsWindowActivation.openWorkspace { openWindow(id: "workspace") }
+        }
     }
 }
 
