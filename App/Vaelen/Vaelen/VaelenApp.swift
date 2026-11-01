@@ -1545,6 +1545,34 @@ private struct ProjectSelectedDetail: View {
                 projectMetric("Site", projectRouteValue, projectRouteDetail)
                 projectMetric("Database", projectDatabaseValue, projectDatabaseDetail)
             }
+            if let routes, !routes.isEmpty {
+                SettingsInsetCard {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack {
+                            Text("Site error").font(.headline)
+                            Spacer()
+                            Button("Refresh", systemImage: "arrow.clockwise") {
+                                model.refreshProjectSiteError(project, hosts: Set(routes.map { $0.route.hostname }))
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(model.projectSiteErrorInFlight.contains(project.path))
+                        }
+                        if model.projectSiteErrorInFlight.contains(project.path) {
+                            ProgressView("Checking recent Caddy errors…").controlSize(.small)
+                        } else if let error = model.projectSiteErrorMessages[project.path] {
+                            Label("Could not read recent Caddy errors: \(error)", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                        } else if let siteError = model.projectSiteErrors[project.path] ?? nil {
+                            Text("\(siteError.host) · Caddy\(siteError.timestamp.map { " · \($0)" } ?? "")").font(.caption).foregroundStyle(.secondary)
+                            Text(siteError.message).font(.caption.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("No project-attributed Caddy error found in the recent log tail.").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .task(id: project.path + routes.map { $0.route.hostname }.joined(separator: ",")) {
+                    model.refreshProjectSiteError(project, hosts: Set(routes.map { $0.route.hostname }))
+                }
+            }
             SettingsInsetCard {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Project actions").font(.headline)

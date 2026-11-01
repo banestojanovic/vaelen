@@ -57,6 +57,9 @@ final class AppModel {
     private(set) var projectDatabaseResults: [String: ProjectDatabaseResult] = [:]
     private(set) var projectDatabaseInFlight = Set<String>()
     private(set) var projectDatabaseErrors: [String: String] = [:]
+    private(set) var projectSiteErrors: [String: ProjectSiteError?] = [:]
+    private(set) var projectSiteErrorInFlight = Set<String>()
+    private(set) var projectSiteErrorMessages: [String: String] = [:]
     private(set) var projectAdoptionReviews: [String: ProjectAdoptionReview] = [:]
     private(set) var projectStartupMilestones: [String: TimeInterval] = [:]
     private(set) var phpCatalog: PHPRuntimeCatalog?
@@ -1487,6 +1490,22 @@ final class AppModel {
             }
         } catch {
             serviceError = "Could not read the editor preference: \(error.localizedDescription)"
+        }
+    }
+
+    func refreshProjectSiteError(_ project: ProjectWire, hosts: Set<String>) {
+        guard !projectSiteErrorInFlight.contains(project.path) else { return }
+        projectSiteErrorInFlight.insert(project.path)
+        projectSiteErrorMessages.removeValue(forKey: project.path)
+        Task { @MainActor in
+            defer { projectSiteErrorInFlight.remove(project.path) }
+            do {
+                let tail = try await CoreManagedLogsClient().tail(id: "caddy", lines: 200)
+                let errors = ProjectSiteErrorParser.parse(tail.text, matchingHosts: hosts)
+                projectSiteErrors[project.path] = errors.last
+            } catch {
+                projectSiteErrorMessages[project.path] = error.localizedDescription
+            }
         }
     }
 
