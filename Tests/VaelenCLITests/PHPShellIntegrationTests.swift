@@ -50,6 +50,13 @@ final class PHPShellIntegrationTests: XCTestCase {
         XCTAssertEqual(result.stderr, "")
     }
 
+    func testManagedXdebugPHPUsesItsVersionSpecificPHPRC() throws {
+        let result = try runShell(resolverExit: 0, resolverOutput: "managed", activity: "active", createManagedPHP: true, reportManagedConfiguration: true, xdebugManagedPath: true)
+        XCTAssertEqual(result.status, 0)
+        XCTAssertTrue(result.stdout.contains("/Library/Application Support/Vaelen/config/php/versions/8.4.23/cli.ini]"), result.stdout)
+        XCTAssertEqual(result.stderr, "")
+    }
+
     func testActiveVaelenWithMissingSelectedRuntimeDoesNotFallThrough() throws {
         let result = try runShell(resolverExit: 0, resolverOutput: "missing", activity: "active")
 
@@ -80,6 +87,7 @@ final class PHPShellIntegrationTests: XCTestCase {
         activity: String?,
         createManagedPHP: Bool = false,
         reportManagedConfiguration: Bool = false,
+        xdebugManagedPath: Bool = false,
         command: String = "php --version",
         helperExit: Int32? = nil
     ) throws -> (status: Int32, stdout: String, stderr: String) {
@@ -90,7 +98,8 @@ final class PHPShellIntegrationTests: XCTestCase {
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: resolver.deletingLastPathComponent(), withIntermediateDirectories: true)
 
-        let resolverPrint = createManagedPHP ? "printf '%s\\n' \"$HOME/Library/Application Support/Vaelen/packages/php/8.4.23/php\"" : "printf '%s\\n' '\(resolverOutput)'"
+        let managedPath = xdebugManagedPath ? "$HOME/Library/Application Support/Vaelen/packages/php/8.4.23/.vaelen-xdebug/php" : "$HOME/Library/Application Support/Vaelen/packages/php/8.4.23/php"
+        let resolverPrint = createManagedPHP ? "printf '%s\\n' \"\(managedPath)\"" : "printf '%s\\n' '\(resolverOutput)'"
         try executable("#!/bin/sh\n\(resolverPrint)\nexit \(resolverExit)\n", at: resolver)
         try executable("#!/bin/sh\nprintf 'external'\nprintf ' %s' \"$@\"\nprintf '\\n'\n", at: bin.appendingPathComponent("php"))
         if let helperExit {
@@ -104,9 +113,9 @@ final class PHPShellIntegrationTests: XCTestCase {
 
         if createManagedPHP {
             let managedScript = reportManagedConfiguration
-                ? "#!/bin/sh\nprintf 'managed'; printf ' %s' \"$@\"; printf ' [%s]\\n' \"$PHPRC\"\n"
-                : "#!/bin/sh\nprintf 'managed'\nprintf ' %s' \"$@\"\nprintf '\\n'\n"
-            try executable(managedScript, at: root.appendingPathComponent("Library/Application Support/Vaelen/packages/php/8.4.23/php"))
+                ? "#!/bin/sh\ncase \"$*\" in *PHP_VERSION*) printf '8.4.23\\n'; exit 0;; esac\nprintf 'managed'; printf ' %s' \"$@\"; printf ' [%s]\\n' \"$PHPRC\"\n"
+                : "#!/bin/sh\ncase \"$*\" in *PHP_VERSION*) printf '8.4.23\\n'; exit 0;; esac\nprintf 'managed'\nprintf ' %s' \"$@\"\nprintf '\\n'\n"
+            try executable(managedScript, at: root.appendingPathComponent("Library/Application Support/Vaelen/packages/php/8.4.23" + (xdebugManagedPath ? "/.vaelen-xdebug/php" : "/php")))
             let ini = root.appendingPathComponent("Library/Application Support/Vaelen/config/php/versions/8.4.23/cli.ini")
             try FileManager.default.createDirectory(at: ini.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("memory_limit = 128M\n".utf8).write(to: ini)

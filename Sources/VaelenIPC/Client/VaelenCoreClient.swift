@@ -291,6 +291,10 @@ public actor VaelenCoreClient {
         guard case .phpConfiguration(let result) = try result(from: await send(IPCRequest(method: .phpConfigurationUpdate, params: .phpConfigurationUpdate(.init(version: version, settings: settings))))) else { throw CoreClientError.invalidResponse }
         return result
     }
+    public func updatePHPXdebug(version: String, enabled: Bool) async throws -> PHPConfigurationResult {
+        guard case .phpConfiguration(let result) = try result(from: await send(IPCRequest(method: .phpConfigurationUpdate, params: .phpConfigurationUpdate(.init(version: version, settings: nil, xdebugEnabled: enabled))))) else { throw CoreClientError.invalidResponse }
+        return result
+    }
     public func mysqlVersions() async throws -> MySQLVersionsPayload { guard case .mysqlVersions(let result) = try result(from: await send(IPCRequest(method: .mysqlVersions))) else { throw CoreClientError.invalidResponse }; return result.mysql }
     public func mysqlInstall(_ version: String) async throws -> MySQLVersionsPayload { guard case .mysqlVersions(let result) = try result(from: await send(IPCRequest(method: .mysqlInstall, params: .phpVersion(.init(version: version))))) else { throw CoreClientError.invalidResponse }; return result.mysql }
     public func mysqlRemove(_ version: String) async throws -> MySQLVersionsPayload { guard case .mysqlVersions(let result) = try result(from: await send(IPCRequest(method: .mysqlRemove, params: .phpVersion(.init(version: version))))) else { throw CoreClientError.invalidResponse }; return result.mysql }

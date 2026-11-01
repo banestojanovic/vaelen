@@ -31,7 +31,11 @@ enum PHPShellIntegration {
         print -u2 "Vaelen could not resolve an executable PHP runtime. Check that Vaelen Core is running and a PHP version is installed."
         return 127
       fi
-      _vaelen_php_version="${_vaelen_php_path:h:t}"
+      _vaelen_php_version="$("$_vaelen_php_path" -n -r 'echo PHP_VERSION;' 2>/dev/null)"
+      if [[ ! "$_vaelen_php_version" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]]; then
+        print -u2 "Vaelen could not read the selected PHP runtime version. Open Vaelen Settings → PHP and retry."
+        return 127
+      fi
       _vaelen_php_ini="$HOME/Library/Application Support/Vaelen/config/php/versions/${_vaelen_php_version}/cli.ini"
       if [[ ! -r "$_vaelen_php_ini" ]]; then
         print -u2 "Vaelen's managed PHP configuration for ${_vaelen_php_version} is unavailable. Open Vaelen Settings → PHP and retry."

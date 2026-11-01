@@ -478,8 +478,25 @@ public struct PHPVersionConfiguration: Codable, Equatable, Sendable {
     public let fpmIniPath: String
     public let fpmConfigurationPath: String
     public let fpmRunning: Bool
-    public init(version: String, settings: PHPSettingsValues, inheritsDefault: Bool, cliIniPath: String, fpmIniPath: String, fpmConfigurationPath: String, fpmRunning: Bool) {
-        self.version = version; self.settings = settings; self.inheritsDefault = inheritsDefault; self.cliIniPath = cliIniPath; self.fpmIniPath = fpmIniPath; self.fpmConfigurationPath = fpmConfigurationPath; self.fpmRunning = fpmRunning
+    public let xdebugAvailable: Bool
+    public let xdebugEnabled: Bool
+    public init(version: String, settings: PHPSettingsValues, inheritsDefault: Bool, cliIniPath: String, fpmIniPath: String, fpmConfigurationPath: String, fpmRunning: Bool, xdebugAvailable: Bool = false, xdebugEnabled: Bool = false) {
+        self.version = version; self.settings = settings; self.inheritsDefault = inheritsDefault; self.cliIniPath = cliIniPath; self.fpmIniPath = fpmIniPath; self.fpmConfigurationPath = fpmConfigurationPath; self.fpmRunning = fpmRunning; self.xdebugAvailable = xdebugAvailable; self.xdebugEnabled = xdebugEnabled
+    }
+
+    private enum CodingKeys: String, CodingKey { case version, settings, inheritsDefault, cliIniPath, fpmIniPath, fpmConfigurationPath, fpmRunning, xdebugAvailable, xdebugEnabled }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        version = try values.decode(String.self, forKey: .version)
+        settings = try values.decode(PHPSettingsValues.self, forKey: .settings)
+        inheritsDefault = try values.decode(Bool.self, forKey: .inheritsDefault)
+        cliIniPath = try values.decode(String.self, forKey: .cliIniPath)
+        fpmIniPath = try values.decode(String.self, forKey: .fpmIniPath)
+        fpmConfigurationPath = try values.decode(String.self, forKey: .fpmConfigurationPath)
+        fpmRunning = try values.decode(Bool.self, forKey: .fpmRunning)
+        xdebugAvailable = try values.decodeIfPresent(Bool.self, forKey: .xdebugAvailable) ?? false
+        xdebugEnabled = try values.decodeIfPresent(Bool.self, forKey: .xdebugEnabled) ?? false
     }
 }
 public struct PHPConfigurationResult: Codable, Equatable, Sendable {
@@ -494,11 +511,12 @@ public struct PHPConfigurationResult: Codable, Equatable, Sendable {
 public struct PHPConfigurationUpdateRequest: Codable, Equatable, Sendable {
     public let version: String?
     public let settings: PHPSettingsValues?
-    public init(version: String?, settings: PHPSettingsValues?) { self.version = version; self.settings = settings }
+    public let xdebugEnabled: Bool?
+    public init(version: String?, settings: PHPSettingsValues?, xdebugEnabled: Bool? = nil) { self.version = version; self.settings = settings; self.xdebugEnabled = xdebugEnabled }
 }
 public struct PHPExecRequest: Codable, Equatable, Sendable { public let version: String?; public let workingDirectory: String; public let arguments: [String]; public init(version: String? = nil, workingDirectory: String, arguments: [String]) { self.version = version; self.workingDirectory = workingDirectory; self.arguments = arguments } }
 public struct PHPResolveRequest: Codable, Equatable, Sendable { public let workingDirectory: String; public init(workingDirectory: String) { self.workingDirectory = workingDirectory } }
-public struct PHPResolveResult: Codable, Equatable, Sendable { public let version: String; public let cliPath: String; public let projectName: String?; public init(version: String, cliPath: String, projectName: String?) { self.version = version; self.cliPath = cliPath; self.projectName = projectName } }
+public struct PHPResolveResult: Codable, Equatable, Sendable { public let version: String; public let cliPath: String; public let projectName: String?; public let cliIniPath: String?; public init(version: String, cliPath: String, projectName: String?, cliIniPath: String? = nil) { self.version = version; self.cliPath = cliPath; self.projectName = projectName; self.cliIniPath = cliIniPath } }
 public struct PHPPackageWire: Codable, Equatable, Sendable { public let version: String; public let architecture: String; public init(_ package: PHPPackage) { version = package.version; architecture = package.architecture } }
 public struct PHPVersionsResult: Codable, Equatable, Sendable { public let available: [String]; public let installed: [PHPPackageWire]; public let `default`: String?; public init(available: [String], installed: [PHPPackageWire], default: String?) { self.available = available; self.installed = installed; self.default = `default` } }
 public struct PHPRuntimeCatalogResult: Codable, Equatable, Sendable { public let catalog: PHPRuntimeCatalog; public init(catalog: PHPRuntimeCatalog) { self.catalog = catalog } }

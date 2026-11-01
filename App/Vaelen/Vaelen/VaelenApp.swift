@@ -528,6 +528,27 @@ struct PHPSettingsView: View {
             runtimeActionRow(runtime)
             runtimeDefaultRow(runtime)
             runtimeStopWarning(runtime)
+            if let config {
+                SettingsInsetCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle(isOn: Binding(
+                            get: { config.xdebugEnabled },
+                            set: { enabled in Task { await model.setPHPXdebug(version: runtime.version, enabled: enabled) } }
+                        )) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Xdebug")
+                                Text(config.xdebugEnabled ? "Debugging is enabled for this PHP version." : "Build and enable Xdebug for this PHP version.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .disabled(model.phpRequestInFlight || model.phpConfigurationSaving || !coreConnected || phpChecking)
+                        if !config.xdebugEnabled {
+                            Text("The first enable builds matching PHP CLI, PHP-FPM, and Xdebug binaries. It can take several minutes and needs about 5 GB of free space.")
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
             Text("Making this runtime the default starts its PHP-FPM and refreshes projects without an override. Other runtimes are not stopped.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let config {
@@ -892,7 +913,7 @@ struct PHPOperationProgressView: View {
     /// indicator in place of the leading icon; terminal phases restore the icon.
     private func isActive(_ operation: PHPOperationState) -> Bool {
         switch operation.phase {
-        case .starting, .downloading, .verifying, .installing, .startingRuntime, .converging, .removing:
+        case .starting, .downloading, .verifying, .installing, .buildingXdebug, .startingRuntime, .converging, .removing:
             return true
         case .ready, .removed, .failed:
             return false
@@ -930,7 +951,7 @@ struct PHPOperationProgressView: View {
                         Text("\(ByteCountFormatter.string(fromByteCount: operation.bytesTransferred ?? 0, countStyle: .file)) transferred · total size unknown\(archiveSuffix(operation))")
                             .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
                     }
-                case .verifying, .installing, .startingRuntime, .converging, .removing:
+                case .verifying, .installing, .buildingXdebug, .startingRuntime, .converging, .removing:
                     // A completed download stays visible as finished context,
                     // clearly labelled so it never reads as overall completion.
                     if downloadComplete, let determinate {
@@ -985,6 +1006,7 @@ struct PHPOperationProgressView: View {
         case .ready: "checkmark.circle"
         case .verifying: "checkmark.shield"
         case .installing: "shippingbox"
+        case .buildingXdebug: "ladybug"
         case .startingRuntime: "play.circle"
         case .converging: "arrow.triangle.2.circlepath"
         default: "arrow.triangle.2.circlepath"
@@ -1001,6 +1023,7 @@ struct PHPOperationProgressView: View {
                 ? "Using verified cached downloads"
                 : "Verifying package…"
         case .installing: return "Installing PHP \(target)…"
+        case .buildingXdebug: return operation.message ?? "Building Xdebug for PHP \(target)…"
         case .startingRuntime: return "Starting PHP \(target)…"
         case .converging: return "Updating project routing…"
         case .removing:
@@ -1025,6 +1048,7 @@ struct PHPOperationProgressView: View {
         case .remove: return "PHP \(target) removed."
         case .defaultSelection: return "PHP \(target) is now the default."
         case .configurationUpdate: return "PHP \(target) settings saved."
+        case .xdebugUpdate: return "Xdebug for PHP \(target) updated."
         case .start: return "PHP \(target) started."
         case .stop: return "PHP \(target) stopped."
         }

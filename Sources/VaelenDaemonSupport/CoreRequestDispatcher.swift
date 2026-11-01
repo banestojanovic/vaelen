@@ -568,9 +568,21 @@ public actor CoreRequestDispatcher {
                 let params = try request.params?.decode(PHPResolveRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "PHP resolution requires the current working directory.") }()
                 return (.init(id: request.id, result: .phpResolve(try await phpExecutableResolution(workingDirectory: params.workingDirectory))), true)
             case .phpStart:
-                let module = try phpModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "PHP version is required.") }(); let status = try module.start(requestedVersion: params.version); if status.state == .running { try serviceIntents.set("php:\(params.version)", enabled: true) }; return (.init(id: request.id, result: .phpStatus(.init(status: status))), true)
+                let module = try phpModule()
+                let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "PHP version is required.") }()
+                let status = try await withPHPPackageOperation {
+                    try await Task.detached { try module.start(requestedVersion: params.version) }.value
+                }
+                if status.state == .running { try serviceIntents.set("php:\(params.version)", enabled: true) }
+                return (.init(id: request.id, result: .phpStatus(.init(status: status))), true)
             case .phpStop:
-                let module = try phpModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "PHP version is required.") }(); let status = try module.stop(requestedVersion: params.version); if status.state == .stopped { try serviceIntents.set("php:\(params.version)", enabled: false) }; return (.init(id: request.id, result: .phpStatus(.init(status: status))), true)
+                let module = try phpModule()
+                let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "PHP version is required.") }()
+                let status = try await withPHPPackageOperation {
+                    try await Task.detached { try module.stop(requestedVersion: params.version) }.value
+                }
+                if status.state == .stopped { try serviceIntents.set("php:\(params.version)", enabled: false) }
+                return (.init(id: request.id, result: .phpStatus(.init(status: status))), true)
             case .phpStatus:
                 let module = try phpModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "PHP version is required.") }(); return (.init(id: request.id, result: .phpStatus(.init(status: try module.status(requestedVersion: params.version)))), true)
             case .phpConfiguration:
@@ -578,7 +590,17 @@ public actor CoreRequestDispatcher {
             case .phpConfigurationUpdate:
                 let module = try phpModule(); let params = try request.params?.decode(PHPConfigurationUpdateRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "PHP configuration settings are required.") }()
                 let settings = params.settings.map { PHPManagedSettings(uploadLimitMB: $0.uploadLimitMB, memoryLimitMB: $0.memoryLimitMB, maxExecutionTimeSeconds: $0.maxExecutionTimeSeconds, maxInputVariables: $0.maxInputVariables, postLimitMB: $0.postLimitMB) }
-                return (.init(id: request.id, result: .phpConfiguration(phpConfigurationWire(try module.updateConfiguration(version: params.version, settings: settings)))), true)
+                if let xdebugEnabled = params.xdebugEnabled {
+                    guard settings == nil, let version = params.version else { throw IPCErrorPayload(code: .invalidRequest, message: "An Xdebug update requires one PHP version and no settings changes.") }
+                    let snapshot = try await withPHPPackageOperation {
+                        try await Task.detached { try module.updateXdebug(version: version, enabled: xdebugEnabled) }.value
+                    }
+                    return (.init(id: request.id, result: .phpConfiguration(phpConfigurationWire(snapshot))), true)
+                }
+                let snapshot = try await withPHPPackageOperation {
+                    try await Task.detached { try module.updateConfiguration(version: params.version, settings: settings) }.value
+                }
+                return (.init(id: request.id, result: .phpConfiguration(phpConfigurationWire(snapshot))), true)
             case .mysqlVersions:
                 let module = try mysqlModule(); return (.init(id: request.id, result: .mysqlVersions(.init(mysql: .init(available: module.availableVersions(), installed: module.installedVersions().map(MySQLPackageWire.init), default: module.selectedVersion())))), true)
             case .mysqlInstall:
@@ -1650,6 +1672,7 @@ public actor CoreRequestDispatcher {
 
     private func performShutdown() async -> CoreShutdownResponse {
         logShutdownTiming("shutdown begin")
+        php?.stopXdebugBuildsForShutdown()
         while phpPackageOperationsInFlight > 0 {
             logShutdownTiming("waiting for PHP package operation")
             do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
@@ -1827,7 +1850,7 @@ public actor CoreRequestDispatcher {
               FileManager.default.isExecutableFile(atPath: package.cliPath) else {
             throw IPCErrorPayload(code: .invalidRequest, message: "PHP \(version) is selected but its managed executable is unavailable. Repair the runtime in Vaelen and try again.")
         }
-        return PHPResolveResult(version: version, cliPath: package.cliPath, projectName: project?.name)
+        return PHPResolveResult(version: version, cliPath: try module.executable(requestedVersion: version), projectName: project?.name, cliIniPath: module.cliIniPath(version: version))
     }
 
     private func collectProjectReportObservations() async throws -> ProjectReportObservations {

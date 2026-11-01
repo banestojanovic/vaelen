@@ -1224,7 +1224,9 @@ final class AppModel {
                     cliIniPath: "/fixture/php/\(version)/cli.ini",
                     fpmIniPath: "/fixture/php/\(version)/fpm.ini",
                     fpmConfigurationPath: "/fixture/php/\(version)/php-fpm.conf",
-                    fpmRunning: wasRunning
+                    fpmRunning: wasRunning,
+                    xdebugAvailable: replacedConfiguration?.xdebugAvailable ?? false,
+                    xdebugEnabled: replacedConfiguration?.xdebugEnabled ?? false
                 )
                 let remainingConfigurations = configuration.versions.filter { $0.version != old.version && $0.version != version }
                 phpConfiguration = PHPConfigurationResult(
@@ -1383,12 +1385,12 @@ final class AppModel {
             if let version {
                 let values = settings ?? current.defaultSettings
                 let versions = current.versions.map { item in
-                    item.version == version ? PHPVersionConfiguration(version: item.version, settings: values, inheritsDefault: settings == nil, cliIniPath: item.cliIniPath, fpmIniPath: item.fpmIniPath, fpmConfigurationPath: item.fpmConfigurationPath, fpmRunning: item.fpmRunning) : item
+                    item.version == version ? PHPVersionConfiguration(version: item.version, settings: values, inheritsDefault: settings == nil, cliIniPath: item.cliIniPath, fpmIniPath: item.fpmIniPath, fpmConfigurationPath: item.fpmConfigurationPath, fpmRunning: item.fpmRunning, xdebugAvailable: item.xdebugAvailable, xdebugEnabled: item.xdebugEnabled) : item
                 }
                 phpConfiguration = PHPConfigurationResult(defaultSettings: current.defaultSettings, versions: versions, directory: current.directory)
             } else if let settings {
                 let versions = current.versions.map { item in
-                    item.inheritsDefault ? PHPVersionConfiguration(version: item.version, settings: settings, inheritsDefault: true, cliIniPath: item.cliIniPath, fpmIniPath: item.fpmIniPath, fpmConfigurationPath: item.fpmConfigurationPath, fpmRunning: item.fpmRunning) : item
+                    item.inheritsDefault ? PHPVersionConfiguration(version: item.version, settings: settings, inheritsDefault: true, cliIniPath: item.cliIniPath, fpmIniPath: item.fpmIniPath, fpmConfigurationPath: item.fpmConfigurationPath, fpmRunning: item.fpmRunning, xdebugAvailable: item.xdebugAvailable, xdebugEnabled: item.xdebugEnabled) : item
                 }
                 phpConfiguration = PHPConfigurationResult(defaultSettings: settings, versions: versions, directory: current.directory)
             }
@@ -1405,6 +1407,23 @@ final class AppModel {
         }
         await refreshPHPConfiguration()
         await refreshAuthoritativeServiceState()
+    }
+
+    func setPHPXdebug(version: String, enabled: Bool) async {
+        if isSettingsFixture {
+            guard let current = phpConfiguration else { return }
+            let versions = current.versions.map { item in
+                item.version == version
+                    ? PHPVersionConfiguration(version: item.version, settings: item.settings, inheritsDefault: item.inheritsDefault, cliIniPath: item.cliIniPath, fpmIniPath: item.fpmIniPath, fpmConfigurationPath: item.fpmConfigurationPath, fpmRunning: item.fpmRunning, xdebugAvailable: item.xdebugAvailable || enabled, xdebugEnabled: enabled)
+                    : item
+            }
+            phpConfiguration = PHPConfigurationResult(defaultSettings: current.defaultSettings, versions: versions, directory: current.directory)
+            return
+        }
+        await performPHPCommand(version, kind: .xdebugUpdate) { client in
+            _ = try await client.updatePHPXdebug(version: version, enabled: enabled)
+        }
+        await refreshPHPConfiguration()
     }
 
     func openPHPConfigurationFiles(version: String? = nil) async {
@@ -2276,7 +2295,7 @@ final class AppModel {
     private func performPHPCommand(_ version: String, kind: PHPOperationKind, command: @MainActor (VaelenCoreClient) async throws -> Void) async {
         guard beginPHPRequest(version: version) else { return }
         let initialPhase: PHPOperationPhase = switch kind {
-        case .defaultSelection, .start: .starting
+        case .defaultSelection, .start, .xdebugUpdate: .starting
         case .stop, .remove: .removing
         default: .downloading
         }
@@ -2311,6 +2330,7 @@ final class AppModel {
             case .start: "PHP \(version) started; saved default unchanged."
             case .stop: "PHP \(version) stopped; saved default unchanged."
             case .configurationUpdate: "PHP settings updated."
+            case .xdebugUpdate: "Xdebug for PHP \(version) updated."
             }
             await finishPHPRequest()
         } catch {
@@ -2358,7 +2378,7 @@ final class AppModel {
             case .failed:
                 let detail = recorded.message ?? "The operation did not complete."
                 return (recorded, "PHP \(version) did not complete: \(detail)", nil, false)
-            case .starting, .downloading, .verifying, .installing, .startingRuntime, .converging, .removing:
+            case .starting, .downloading, .verifying, .installing, .buildingXdebug, .startingRuntime, .converging, .removing:
 
                 watchInterruptedPHPOperation(version: version, kind: kind)
                 return (recorded, nil, "PHP \(version) is still \(Self.plainStageName(recorded.phase)). The request was interrupted, but Core kept working; watching for its outcome.", false)
@@ -2415,6 +2435,7 @@ final class AppModel {
         case .downloading: return "downloading"
         case .verifying: return "verifying"
         case .installing: return "installing"
+        case .buildingXdebug: return "building Xdebug"
         case .startingRuntime: return "starting"
         case .converging: return "finishing project routing"
         case .removing: return "removing"

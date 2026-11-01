@@ -31,14 +31,20 @@ final class ProtocolTests: XCTestCase {
 
     func testPHPConfigurationRequestsAndResponsesRoundTrip() throws {
         let settings = PHPSettingsValues(uploadLimitMB: 16, memoryLimitMB: 256, maxExecutionTimeSeconds: 45, maxInputVariables: 2_000, postLimitMB: 17)
-        let request = IPCRequest(method: .phpConfigurationUpdate, params: .phpConfigurationUpdate(.init(version: "8.4.23", settings: settings)))
+        let request = IPCRequest(method: .phpConfigurationUpdate, params: .phpConfigurationUpdate(.init(version: "8.4.23", settings: settings, xdebugEnabled: true)))
         let decodedRequest = try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(request))
         XCTAssertEqual(decodedRequest.knownMethod, .phpConfigurationUpdate)
-        let configuration = PHPConfigurationResult(defaultSettings: settings, versions: [PHPVersionConfiguration(version: "8.4.23", settings: settings, inheritsDefault: false, cliIniPath: "/managed/cli.ini", fpmIniPath: "/managed/fpm.ini", fpmConfigurationPath: "/instance/php-fpm.conf", fpmRunning: true)], directory: "/managed/php", affectedVersions: ["8.4.23"])
+        guard case .phpConfigurationUpdate(let decodedUpdate)? = decodedRequest.params else { return XCTFail("PHP configuration update did not decode") }
+        XCTAssertEqual(decodedUpdate.xdebugEnabled, true)
+        let configuration = PHPConfigurationResult(defaultSettings: settings, versions: [PHPVersionConfiguration(version: "8.4.23", settings: settings, inheritsDefault: false, cliIniPath: "/managed/cli.ini", fpmIniPath: "/managed/fpm.ini", fpmConfigurationPath: "/instance/php-fpm.conf", fpmRunning: true, xdebugAvailable: true, xdebugEnabled: true)], directory: "/managed/php", affectedVersions: ["8.4.23"])
         let response = IPCResponse(id: request.id, result: .phpConfiguration(configuration))
         let decodedResponse = try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response))
         guard case .phpConfiguration(let restored)? = decodedResponse.result else { return XCTFail("PHP configuration response did not decode") }
         XCTAssertEqual(restored, configuration)
+
+        let legacyVersion = try JSONDecoder().decode(PHPVersionConfiguration.self, from: Data(#"{"version":"8.4.23","settings":{"uploadLimitMB":16,"memoryLimitMB":256,"maxExecutionTimeSeconds":45,"maxInputVariables":2000,"postLimitMB":17},"inheritsDefault":false,"cliIniPath":"/managed/cli.ini","fpmIniPath":"/managed/fpm.ini","fpmConfigurationPath":"/instance/php-fpm.conf","fpmRunning":true}"#.utf8))
+        XCTAssertFalse(legacyVersion.xdebugAvailable)
+        XCTAssertFalse(legacyVersion.xdebugEnabled)
     }
 
     func testProjectPHPSelectionRoundTripsThroughJSON() throws {
@@ -162,12 +168,13 @@ final class ProtocolTests: XCTestCase {
         guard case .phpResolve(let params) = restoredRequest.params else { return XCTFail("PHP resolve params did not decode") }
         XCTAssertEqual(params.workingDirectory, "/Users/test/project")
 
-        let response = IPCResponse(id: UUID(), result: .phpResolve(.init(version: "8.4.23", cliPath: "/managed/php/8.4.23/php", projectName: "sample")))
+        let response = IPCResponse(id: UUID(), result: .phpResolve(.init(version: "8.4.23", cliPath: "/managed/php/8.4.23/.vaelen-xdebug/php", projectName: "sample", cliIniPath: "/managed/config/php/versions/8.4.23/cli.ini")))
         let restoredResponse = try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response))
         guard case .phpResolve(let result) = restoredResponse.result else { return XCTFail("PHP resolve result did not decode") }
         XCTAssertEqual(result.version, "8.4.23")
-        XCTAssertEqual(result.cliPath, "/managed/php/8.4.23/php")
+        XCTAssertEqual(result.cliPath, "/managed/php/8.4.23/.vaelen-xdebug/php")
         XCTAssertEqual(result.projectName, "sample")
+        XCTAssertEqual(result.cliIniPath, "/managed/config/php/versions/8.4.23/cli.ini")
     }
 
     func testPHPCatalogMethodAndResponseRoundTripThroughJSON() throws {

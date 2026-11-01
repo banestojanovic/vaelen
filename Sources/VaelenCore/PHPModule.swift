@@ -929,8 +929,10 @@ public struct PHPManagedVersionConfiguration: Codable, Equatable, Sendable {
     public let fpmIniPath: String
     public let fpmConfigurationPath: String
     public let fpmRunning: Bool
-    public init(version: String, settings: PHPManagedSettings, inheritsDefault: Bool, cliIniPath: String, fpmIniPath: String, fpmConfigurationPath: String, fpmRunning: Bool) {
-        self.version = version; self.settings = settings; self.inheritsDefault = inheritsDefault; self.cliIniPath = cliIniPath; self.fpmIniPath = fpmIniPath; self.fpmConfigurationPath = fpmConfigurationPath; self.fpmRunning = fpmRunning
+    public let xdebugAvailable: Bool
+    public let xdebugEnabled: Bool
+    public init(version: String, settings: PHPManagedSettings, inheritsDefault: Bool, cliIniPath: String, fpmIniPath: String, fpmConfigurationPath: String, fpmRunning: Bool, xdebugAvailable: Bool = false, xdebugEnabled: Bool = false) {
+        self.version = version; self.settings = settings; self.inheritsDefault = inheritsDefault; self.cliIniPath = cliIniPath; self.fpmIniPath = fpmIniPath; self.fpmConfigurationPath = fpmConfigurationPath; self.fpmRunning = fpmRunning; self.xdebugAvailable = xdebugAvailable; self.xdebugEnabled = xdebugEnabled
     }
 }
 public struct PHPConfigurationSnapshot: Codable, Equatable, Sendable {
@@ -1180,9 +1182,9 @@ public struct PHPProjectUsage: Codable, Equatable, Sendable {
     public init(version: String, explicit: Int = 0, inherited: Int = 0) { self.version = version; self.explicit = explicit; self.inherited = inherited }
 }
 
-public enum PHPOperationKind: String, Codable, Sendable { case install, update, remove, defaultSelection, configurationUpdate, start, stop }
+public enum PHPOperationKind: String, Codable, Sendable { case install, update, remove, defaultSelection, configurationUpdate, xdebugUpdate, start, stop }
 public enum PHPOperationPhase: String, Codable, Sendable {
-    case starting, downloading, verifying, installing, ready, removing, removed, failed
+    case starting, downloading, verifying, installing, buildingXdebug, ready, removing, removed, failed
     /// The replacement runtime is being started as part of an update. There is
     /// no meaningful percentage for this stage; the interface shows activity.
     case startingRuntime
@@ -1231,6 +1233,22 @@ private struct PHPDevelopmentConfiguration: Codable, Sendable {
 private struct PHPConfigurationStoreRecord: Codable {
     var defaultSettings: PHPManagedSettings
     var versionOverrides: [String: PHPManagedSettings]
+    var xdebugOverrides: [String: Bool]
+
+    private enum CodingKeys: String, CodingKey { case defaultSettings, versionOverrides, xdebugOverrides }
+
+    init(defaultSettings: PHPManagedSettings, versionOverrides: [String: PHPManagedSettings], xdebugOverrides: [String: Bool] = [:]) {
+        self.defaultSettings = defaultSettings
+        self.versionOverrides = versionOverrides
+        self.xdebugOverrides = xdebugOverrides
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        defaultSettings = try values.decode(PHPManagedSettings.self, forKey: .defaultSettings)
+        versionOverrides = try values.decodeIfPresent([String: PHPManagedSettings].self, forKey: .versionOverrides) ?? [:]
+        xdebugOverrides = try values.decodeIfPresent([String: Bool].self, forKey: .xdebugOverrides) ?? [:]
+    }
 }
 
 private final class PHPRemoteResultBox: @unchecked Sendable {
@@ -1470,6 +1488,8 @@ public final class PHPModule: @unchecked Sendable {
     private var activeOperation: PHPOperationState?
     private var lastOperation: PHPOperationState?
     private var ownedFPMProcesses: [String: OwnedChildProcess] = [:]
+    private var ownedXdebugBuilds: [String: OwnedChildProcess] = [:]
+    private var xdebugBuildsStoppingForShutdown = false
     private let defaultPHPSettings = PHPManagedSettings(uploadLimitMB: 2, memoryLimitMB: 128, maxExecutionTimeSeconds: 30, maxInputVariables: 1_000, postLimitMB: 8)
 
     public init(layout: VaelenFilesystemLayout, location: any PHPManifestLocation, includesBundledCatalog: Bool = false) {
@@ -1548,6 +1568,16 @@ public final class PHPModule: @unchecked Sendable {
 
     public func operationState() -> PHPOperationState? {
         lock.lock(); defer { lock.unlock() }; return activeOperation ?? lastOperation
+    }
+
+    public func stopXdebugBuildsForShutdown() {
+        ownedProcessesLock.lock()
+        xdebugBuildsStoppingForShutdown = true
+        let builds = Array(ownedXdebugBuilds.values)
+        ownedProcessesLock.unlock()
+        for build in builds {
+            terminateXdebugBuild(build)
+        }
     }
 
     /// Vaelen's managed package directory for a version. Used by tests that need
@@ -2169,7 +2199,9 @@ public func selectDefault(requestedVersion: String) throws -> PHPRuntimeCatalog 
             let paths = try writePHPIniFiles(version: package.version, settings: settings)
             let fpmConfig = layout.phpInstancesDirectoryURL.appendingPathComponent(package.version).appendingPathComponent("config/php-fpm.conf").path
             let isRunning = (try? status(requestedVersion: package.version).state) == .running
-            versions.append(PHPManagedVersionConfiguration(version: package.version, settings: settings, inheritsDefault: override == nil, cliIniPath: paths.cli.path, fpmIniPath: paths.fpm.path, fpmConfigurationPath: fpmConfig, fpmRunning: isRunning))
+            let xdebugPaths = PHPXdebugRuntimeBuilder.paths(packagePath: URL(fileURLWithPath: package.packagePath))
+            let xdebugAvailable = PHPXdebugRuntimeBuilder.isAvailable(xdebugPaths, manager: manager)
+            versions.append(PHPManagedVersionConfiguration(version: package.version, settings: settings, inheritsDefault: override == nil, cliIniPath: paths.cli.path, fpmIniPath: paths.fpm.path, fpmConfigurationPath: fpmConfig, fpmRunning: isRunning, xdebugAvailable: xdebugAvailable, xdebugEnabled: stored.xdebugOverrides[package.version] == true && xdebugAvailable))
         }
         return PHPConfigurationSnapshot(defaultSettings: stored.defaultSettings, versions: versions, directory: phpConfigurationDirectory.path)
     }
@@ -2234,9 +2266,100 @@ public func selectDefault(requestedVersion: String) throws -> PHPRuntimeCatalog 
         }
     }
 
+    public func updateXdebug(version requestedVersion: String, enabled: Bool) throws -> PHPConfigurationSnapshot {
+        try executeOperation(kind: .xdebugUpdate, targetVersion: requestedVersion) {
+            let package = try self.resolveExactEligible(requestedVersion)
+            let before = try self.loadPHPConfiguration()
+            let runtimePaths = PHPXdebugRuntimeBuilder.paths(packagePath: URL(fileURLWithPath: package.packagePath))
+            let runtimeAvailable = PHPXdebugRuntimeBuilder.isAvailable(runtimePaths, manager: self.manager)
+            if before.xdebugOverrides[package.version] == enabled && (!enabled || runtimeAvailable) { return try self.configuration() }
+            if enabled {
+                _ = try self.ensureXdebugRuntime(for: package)
+                guard !self.isXdebugBuildStoppingForShutdown else { throw PHPModuleError.processFailed("The Xdebug build was stopped because Vaelen is shutting down.") }
+            }
+            var after = before
+            if enabled { after.xdebugOverrides[package.version] = true }
+            else { after.xdebugOverrides.removeValue(forKey: package.version) }
+            let running = (try? self.status(requestedVersion: package.version).state) == .running
+            do {
+                if running { _ = try self.stop(requestedVersion: package.version) }
+                try self.savePHPConfiguration(after)
+                _ = try self.writePHPIniFiles(version: package.version, settings: after.versionOverrides[package.version] ?? after.defaultSettings)
+                if running {
+                    let restarted = try self.start(requestedVersion: package.version)
+                    guard restarted.state == .running, restarted.health == "healthy" else { throw PHPModuleError.processFailed("PHP-FPM \(package.version) did not become healthy after applying Xdebug configuration.") }
+                }
+            } catch {
+                let applyFailure = String(describing: error)
+                do {
+                    try self.savePHPConfiguration(before)
+                    _ = try self.writePHPIniFiles(version: package.version, settings: before.versionOverrides[package.version] ?? before.defaultSettings)
+                    if running, (try? self.status(requestedVersion: package.version).state) == .running {
+                        _ = try self.stop(requestedVersion: package.version)
+                    }
+                    if running {
+                        let restored = try self.start(requestedVersion: package.version)
+                        guard restored.state == .running, restored.health == "healthy" else { throw PHPModuleError.processFailed("PHP-FPM \(package.version) did not return to a healthy state with its previous Xdebug setting.") }
+                    }
+                } catch {
+                    throw PHPModuleError.processFailed("Xdebug could not be applied (\(applyFailure)); rollback also failed (\(error)). Review PHP-FPM status before retrying.")
+                }
+                throw PHPModuleError.processFailed("Xdebug could not be applied (\(applyFailure)). The previous setting was restored and PHP-FPM is healthy.")
+            }
+            let inventory = try self.configuration()
+            return PHPConfigurationSnapshot(defaultSettings: inventory.defaultSettings, versions: inventory.versions, directory: inventory.directory, affectedVersions: running ? [package.version] : [])
+        }
+    }
+
+    private func ensureXdebugRuntime(for package: PHPPackage) throws -> PHPXdebugRuntimePaths {
+        let packagePath = URL(fileURLWithPath: package.packagePath, isDirectory: true)
+        let paths = PHPXdebugRuntimeBuilder.paths(packagePath: packagePath)
+        if PHPXdebugRuntimeBuilder.isAvailable(paths, manager: manager) { return paths }
+        guard !manager.fileExists(atPath: paths.directory.path) else {
+            throw PHPModuleError.validationFailed("Vaelen could not verify the saved Xdebug runtime for PHP \(package.version). It was left unchanged.")
+        }
+        guard let manifest = try? manifest(for: package.version) else {
+            throw PHPModuleError.manifestUnavailable
+        }
+        guard !isXdebugBuildStoppingForShutdown else { throw PHPModuleError.processFailed("The Xdebug build was stopped because Vaelen is shutting down.") }
+        setOperationPhase(.buildingXdebug, message: "Building matching PHP CLI, PHP-FPM, and Xdebug binaries. This can take several minutes.")
+        let originalModules = packagePath.appendingPathComponent("modules", isDirectory: true)
+        return try PHPXdebugRuntimeBuilder.build(version: package.version, requiredExtensions: manifest.build?.requiredExtensions ?? PHPPackageProvider.requiredExtensions, packagePath: packagePath, existingModuleDirectory: originalModules, shouldStop: { [weak self] in
+            self?.isXdebugBuildStoppingForShutdown ?? true
+        }, progress: { [weak self] in
+            self?.setOperationPhase(.buildingXdebug, message: "Building matching PHP CLI, PHP-FPM, and Xdebug binaries. This can take several minutes.")
+        }, processStarted: { [weak self] child in
+            self?.setXdebugBuild(child, version: package.version)
+        })
+    }
+
+    private func setXdebugBuild(_ child: OwnedChildProcess?, version: String) {
+        ownedProcessesLock.lock()
+        if let child, xdebugBuildsStoppingForShutdown {
+            ownedProcessesLock.unlock()
+            terminateXdebugBuild(child)
+            return
+        }
+        if let child { ownedXdebugBuilds[version] = child }
+        else { ownedXdebugBuilds.removeValue(forKey: version) }
+        ownedProcessesLock.unlock()
+    }
+
+    private var isXdebugBuildStoppingForShutdown: Bool {
+        ownedProcessesLock.lock(); defer { ownedProcessesLock.unlock() }
+        return xdebugBuildsStoppingForShutdown
+    }
+
+    private func terminateXdebugBuild(_ child: OwnedChildProcess) {
+        if !child.terminateAndWait(timeout: 5, signal: SIGTERM, waitForDescendants: true, terminateDescendants: true) {
+            _ = child.terminateAndWait(timeout: 5, signal: SIGKILL, waitForDescendants: true, terminateDescendants: true)
+        }
+    }
+
     private var phpConfigurationDirectory: URL { layout.configurationDirectoryURL.appendingPathComponent("php", isDirectory: true) }
     private var phpSettingsFile: URL { phpConfigurationDirectory.appendingPathComponent("settings.json") }
     private func phpVersionConfigurationDirectory(_ version: String) -> URL { phpConfigurationDirectory.appendingPathComponent("versions", isDirectory: true).appendingPathComponent(version, isDirectory: true) }
+    public func cliIniPath(version: String) -> String { phpVersionConfigurationDirectory(version).appendingPathComponent("cli.ini").path }
     private func loadPHPConfiguration() throws -> PHPConfigurationStoreRecord {
         guard manager.fileExists(atPath: phpSettingsFile.path) else { return PHPConfigurationStoreRecord(defaultSettings: defaultPHPSettings, versionOverrides: [:]) }
         do {
@@ -2245,6 +2368,9 @@ public func selectDefault(requestedVersion: String) throws -> PHPRuntimeCatalog 
             for (version, settings) in record.versionOverrides {
                 guard PHPVersion(version)?.isStable == true else { throw PHPModuleError.validationFailed("Invalid PHP version in the saved configuration: \(version)") }
                 record.versionOverrides[version] = try validatedSettings(settings)
+            }
+            for version in record.xdebugOverrides.keys where PHPVersion(version)?.isStable != true {
+                throw PHPModuleError.validationFailed("Invalid PHP version in the saved Xdebug configuration: \(version)")
             }
             return record
         } catch let error as PHPModuleError { throw error }
@@ -2276,14 +2402,40 @@ public func selectDefault(requestedVersion: String) throws -> PHPRuntimeCatalog 
         let common = "upload_max_filesize = \(settings.uploadLimitMB)M\npost_max_size = \(settings.postLimitMB)M\nmemory_limit = \(settings.memoryLimitMB)M\nmax_input_vars = \(settings.maxInputVariables)\n"
         let fpm = directory.appendingPathComponent("fpm.ini")
         let cli = directory.appendingPathComponent("cli.ini")
-        try atomicWrite(common + "max_execution_time = \(settings.maxExecutionTimeSeconds)\n", to: fpm)
+        let xdebugINI: String
+        if try loadPHPConfiguration().xdebugOverrides[version] == true {
+            let package = try resolveExactEligible(version)
+            let paths = PHPXdebugRuntimeBuilder.paths(packagePath: URL(fileURLWithPath: package.packagePath))
+            xdebugINI = PHPXdebugRuntimeBuilder.isAvailable(paths, manager: manager) ? "zend_extension = \(paths.module.path)\nxdebug.mode = debug\nxdebug.start_with_request = trigger\n" : ""
+        } else { xdebugINI = "" }
+        try atomicWrite(common + "max_execution_time = \(settings.maxExecutionTimeSeconds)\n" + xdebugINI, to: fpm)
+
         // The packaged CLI has historically been unlimited (0 seconds).
         // Keep that behavior unless the user invokes CLI PHP explicitly with -d.
-        try atomicWrite(common + "max_execution_time = 0\n", to: cli)
+        try atomicWrite(common + "max_execution_time = 0\n" + xdebugINI, to: cli)
         return (cli, fpm)
     }
 
-    public func executable(requestedVersion: String? = nil) throws -> String { try resolveInstalled(requestedVersion ?? defaultVersion() ?? "latest").cliPath }
+    public func executable(requestedVersion: String? = nil) throws -> String {
+        let package = try resolveInstalled(requestedVersion ?? defaultVersion() ?? "latest")
+        return effectiveXdebugEnabled(version: package.version) ? effectiveXdebugPaths(for: package).cli.path : package.cliPath
+    }
+
+    private func effectiveXdebugEnabled(version: String) -> Bool {
+        guard (try? loadPHPConfiguration().xdebugOverrides[version]) == true,
+              let package = try? resolveExactEligible(version) else { return false }
+        return PHPXdebugRuntimeBuilder.isAvailable(effectiveXdebugPaths(for: package), manager: manager)
+    }
+
+    private func effectiveXdebugPaths(for package: PHPPackage) -> PHPXdebugRuntimePaths {
+        PHPXdebugRuntimeBuilder.paths(packagePath: URL(fileURLWithPath: package.packagePath))
+    }
+
+    public func commandLine(requestedVersion: String?, arguments: [String]) throws -> (version: String, executable: String, arguments: [String]) {
+        let package = try resolveInstalled(requestedVersion ?? defaultVersion() ?? "latest")
+        let configuration = try writePHPIniFiles(version: package.version, settings: effectivePHPSettings(version: package.version))
+        return (package.version, try executable(requestedVersion: package.version), ["-c", configuration.cli.path] + arguments)
+    }
 
     public func exec(requestedVersion: String? = nil, workingDirectory: String, arguments: [String]) throws -> (status: Int32, output: String) {
         let directory = URL(fileURLWithPath: workingDirectory).standardizedFileURL
@@ -2349,11 +2501,12 @@ public func selectDefault(requestedVersion: String) throws -> PHPRuntimeCatalog 
         let content = "[global]\ndaemonize = no\nerror_log = \(log.path)\n\n[vaelen]\nuser = \(NSUserName())\ngroup = \(NSUserName())\nlisten = \(socket)\nlisten.mode = 0600\npm = dynamic\npm.max_children = 2\npm.start_servers = 1\npm.min_spare_servers = 1\npm.max_spare_servers = 2\n"
         try atomicWrite(content, to: config)
         if !manager.fileExists(atPath: log.path) { manager.createFile(atPath: log.path, contents: nil) }
-        let process = Process(); process.executableURL = URL(fileURLWithPath: package.fpmPath); process.arguments = ["-c", ini.fpm.path, "-y", config.path, "-F"]; process.environment = ProcessInfo.processInfo.environment.merging(["PHP_INI_SCAN_DIR": ""]) { _, managed in managed }; process.standardOutput = try FileHandle(forWritingTo: log); process.standardError = process.standardOutput
+        let fpmExecutable = effectiveXdebugEnabled(version: package.version) ? effectiveXdebugPaths(for: package).fpm.path : package.fpmPath
+        let process = Process(); process.executableURL = URL(fileURLWithPath: fpmExecutable); process.arguments = ["-c", ini.fpm.path, "-y", config.path, "-F"]; process.environment = ProcessInfo.processInfo.environment.merging(["PHP_INI_SCAN_DIR": ""]) { _, managed in managed }; process.standardOutput = try FileHandle(forWritingTo: log); process.standardError = process.standardOutput
         try process.run()
         let child = OwnedChildProcess(process: process, label: "PHP-FPM \(package.version)")
         setOwnedProcess(child, for: package.version)
-        let record = PHPProcessRecord(pid: process.processIdentifier, version: package.version, executable: package.fpmPath, arguments: process.arguments ?? [], configPath: config.path, socketPath: socket, startedAt: processStartIdentity(process.processIdentifier), socketDevice: nil, socketInode: nil)
+        let record = PHPProcessRecord(pid: process.processIdentifier, version: package.version, executable: fpmExecutable, arguments: process.arguments ?? [], configPath: config.path, socketPath: socket, startedAt: processStartIdentity(process.processIdentifier), socketDevice: nil, socketInode: nil)
         try atomicWrite(record, to: processRecordURL(package.version));
         var lastObservation: PHPStatus?
         for _ in 0..<40 {

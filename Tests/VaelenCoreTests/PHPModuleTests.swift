@@ -484,6 +484,48 @@ final class PHPModuleTests: XCTestCase {
         XCTAssertEqual(try fixture.module.configuration().defaultSettings, reset.defaultSettings)
     }
 
+    func testLegacyPHPSettingsLoadWithXdebugDisabled() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("php-legacy-settings-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let support = root.appendingPathComponent("support", isDirectory: true)
+        let configurationDirectory = support.appendingPathComponent("config/php", isDirectory: true)
+        try FileManager.default.createDirectory(at: configurationDirectory, withIntermediateDirectories: true)
+        let settings = #"{"defaultSettings":{"uploadLimitMB":2,"memoryLimitMB":128,"maxExecutionTimeSeconds":30,"maxInputVariables":1000,"postLimitMB":8},"versionOverrides":{}}"#
+        try Data(settings.utf8).write(to: configurationDirectory.appendingPathComponent("settings.json"))
+        let manifestURL = root.appendingPathComponent("manifest.json")
+        let manifest = PHPManifest(schemaVersion: 1, module: "php", phpVersion: "8.4.23", platform: "macos", architecture: "arm64", artifacts: [:], verification: .init(algorithm: "sha256", authenticity: "fixture"))
+        try JSONEncoder().encode(manifest).write(to: manifestURL)
+        let module = PHPModule(layout: VaelenFilesystemLayout(rootURL: support), location: FilePHPManifestLocation(manifestURL: manifestURL))
+
+        let snapshot = try module.configuration()
+
+        XCTAssertEqual(snapshot.defaultSettings.uploadLimitMB, 2)
+        XCTAssertTrue(snapshot.versions.isEmpty)
+    }
+
+    func testXdebugRuntimePathsKeepThePHPVersionAsTheirParent() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("php-xdebug-paths-\(UUID().uuidString)")
+        let root = base.appendingPathComponent("8.4.23", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let runtimeDirectory = root.appendingPathComponent(".vaelen-xdebug", isDirectory: true)
+        let modules = runtimeDirectory.appendingPathComponent("modules", isDirectory: true)
+        try FileManager.default.createDirectory(at: modules, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: runtimeDirectory.appendingPathComponent("php"))
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: runtimeDirectory.appendingPathComponent("php-fpm"))
+        try Data("xdebug".utf8).write(to: modules.appendingPathComponent("xdebug.so"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: runtimeDirectory.appendingPathComponent("php").path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: runtimeDirectory.appendingPathComponent("php-fpm").path)
+        try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("php-xdebug").path, withDestinationPath: ".vaelen-xdebug/php")
+
+        let paths = PHPXdebugRuntimeBuilder.paths(packagePath: root)
+
+        XCTAssertEqual(paths.cli.deletingLastPathComponent().standardizedFileURL, root.standardizedFileURL)
+        XCTAssertEqual(paths.cli.deletingLastPathComponent().lastPathComponent, "8.4.23")
+        XCTAssertEqual(paths.fpm.deletingLastPathComponent().standardizedFileURL, runtimeDirectory.standardizedFileURL)
+        XCTAssertTrue(PHPXdebugRuntimeBuilder.isAvailable(paths))
+    }
+
     private func isolatedFixture() throws -> IsolatedPHPFixture {
         let layout = VaelenFilesystemLayout()
         let metadata = layout.phpPackagesDirectoryURL.appendingPathComponent("8.4.23/.vaelen-package.json")
