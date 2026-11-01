@@ -174,6 +174,11 @@ public actor VaelenCoreClient {
         return result
     }
 
+    public func projectEnvironmentFile(_ request: ProjectEnvironmentFileRequest) async throws -> ProjectEnvironmentFileResult {
+        guard case .projectEnvironmentFile(let result) = try result(from: await send(IPCRequest(method: .projectEnvironmentFile, params: .projectEnvironmentFile(request)))) else { throw CoreClientError.invalidResponse }
+        return result
+    }
+
     public func projectPHP(selector: String?, workingDirectory: String) async throws -> ProjectPHPSelection {
         guard case .projectPHP(let result) = try result(from: await send(IPCRequest(method: .projectPHP, params: .projectPHP(.init(selector: selector, workingDirectory: workingDirectory))))) else { throw CoreClientError.invalidResponse }
         return result

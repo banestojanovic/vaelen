@@ -76,6 +76,7 @@ public enum CoreMethod: String, Sendable {
     case projectDown = "project.down"
     case projectDevProcess = "project.dev-process"
     case projectDatabase = "project.database"
+    case projectEnvironmentFile = "project.environment-file"
     case projectPHP = "project.php"
     case projectPHPSelections = "project.php.selections"
     case pathPark = "path.park"
@@ -176,6 +177,7 @@ public enum RequestParams: Codable, Equatable, Sendable {
     case logsProjectTail(ProjectLogTailRequest)
     case projectDevProcess(ProjectDevProcessRequest)
     case projectDatabase(ProjectDatabaseRequest)
+    case projectEnvironmentFile(ProjectEnvironmentFileRequest)
     case serviceInstanceLifecycle(ServiceInstanceLifecycleRequest)
     case serviceDataBackup(ServiceDataBackupRequest)
     case empty
@@ -211,6 +213,7 @@ public enum RequestParams: Codable, Equatable, Sendable {
         case .logsProjectTail(let value): try value.encode(to: encoder)
         case .projectDevProcess(let value): try value.encode(to: encoder)
         case .projectDatabase(let value): try value.encode(to: encoder)
+        case .projectEnvironmentFile(let value): try value.encode(to: encoder)
         case .serviceInstanceLifecycle(let value): try value.encode(to: encoder)
         case .serviceDataBackup(let value): try value.encode(to: encoder)
         case .empty: try EmptyParams().encode(to: encoder)
@@ -231,7 +234,12 @@ public enum RequestParams: Codable, Equatable, Sendable {
             if fields["settings"] != nil, let params = try? IPCCodec.decode(PHPConfigurationUpdateRequest.self, from: IPCCodec.encode(value)) {
                 self = .phpConfigurationUpdate(params); return
             }
-            if case .string(let action)? = fields["action"], ["inspect", "list", "copyConnection", "create", "switchDatabase"].contains(action), fields["workingDirectory"] != nil, let params = try? IPCCodec.decode(ProjectDatabaseRequest.self, from: IPCCodec.encode(value)) { self = .projectDatabase(params); return }
+            if case .string(let action)? = fields["action"],
+               ["inspect", "list", "copyConnection", "create", "switchDatabase"].contains(action),
+               fields["workingDirectory"] != nil,
+               let params = try? IPCCodec.decode(ProjectDatabaseRequest.self, from: IPCCodec.encode(value)) { self = .projectDatabase(params); return }
+            if fields["fileAction"] != nil, fields["workingDirectory"] != nil, fields["selector"] != nil,
+               let params = try? IPCCodec.decode(ProjectEnvironmentFileRequest.self, from: IPCCodec.encode(value)) { self = .projectEnvironmentFile(params); return }
             if fields["command"] != nil, fields["action"] != nil, fields["workingDirectory"] != nil, let params = try? IPCCodec.decode(ProjectDevProcessRequest.self, from: IPCCodec.encode(value)) { self = .projectDevProcess(params); return }
             if fields["workingDirectory"] != nil, fields["selector"] != nil, let params = try? IPCCodec.decode(ProjectPHPRequest.self, from: IPCCodec.encode(value)) { self = .projectPHP(params); return }
             if fields["confirmation"] != nil, let params = try? IPCCodec.decode(ProjectAdoptionApplyRequest.self, from: IPCCodec.encode(value)) { self = .projectAdoptionApply(params); return }
@@ -805,6 +813,7 @@ public enum ResponseResult: Codable, Equatable, Sendable {
     case projectLogSource(ProjectLogSourceResult)
     case projectDevProcess(ProjectDevProcessResult)
     case projectDatabase(ProjectDatabaseResult)
+    case projectEnvironmentFile(ProjectEnvironmentFileResult)
     case serviceInstances(ServiceInstanceInventoryResult)
     case serviceInstanceLifecycle(ServiceInstanceLifecycleResult)
     case serviceDataBackup(ServiceDataBackupResult)
@@ -859,6 +868,7 @@ public enum ResponseResult: Codable, Equatable, Sendable {
         case .projectLogSource(let value): try value.encode(to: encoder)
         case .projectDevProcess(let value): try value.encode(to: encoder)
         case .projectDatabase(let value): try value.encode(to: encoder)
+        case .projectEnvironmentFile(let value): try value.encode(to: encoder)
         case .serviceInstances(let value): try value.encode(to: encoder)
         case .serviceInstanceLifecycle(let value): try value.encode(to: encoder)
         case .serviceDataBackup(let value): try value.encode(to: encoder)
@@ -916,6 +926,7 @@ public enum ResponseResult: Codable, Equatable, Sendable {
         else if fields["projectLogs"] != nil, let result = try? IPCCodec.decode(ProjectLogsCatalogResult.self, from: data) { self = .projectLogs(result) }
         else if fields["source"] != nil, let result = try? IPCCodec.decode(ProjectLogSourceResult.self, from: data) { self = .projectLogSource(result) }
         else if fields["snapshot"] != nil, let result = try? IPCCodec.decode(ProjectDatabaseResult.self, from: data) { self = .projectDatabase(result) }
+        else if fields["fileSnapshot"] != nil, let result = try? IPCCodec.decode(ProjectEnvironmentFileResult.self, from: data) { self = .projectEnvironmentFile(result) }
         else if fields["process"] != nil, let result = try? IPCCodec.decode(ProjectDevProcessResult.self, from: data) { self = .projectDevProcess(result) }
         else if fields["tail"] != nil, let result = try? IPCCodec.decode(LogsTailResult.self, from: data) { self = .logsTail(result) }
         else if fields["entries"] != nil, let result = try? IPCCodec.decode(ServiceInstanceInventoryResult.self, from: data) { self = .serviceInstances(result) }

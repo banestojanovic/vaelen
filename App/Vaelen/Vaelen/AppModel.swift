@@ -57,6 +57,9 @@ final class AppModel {
     private(set) var projectDatabaseResults: [String: ProjectDatabaseResult] = [:]
     private(set) var projectDatabaseInFlight = Set<String>()
     private(set) var projectDatabaseErrors: [String: String] = [:]
+    private(set) var projectEnvironmentFiles: [String: ProjectEnvironmentFileSnapshot] = [:]
+    private(set) var projectEnvironmentFileInFlight = Set<String>()
+    private(set) var projectEnvironmentFileErrors: [String: String] = [:]
     private(set) var projectSiteErrors: [String: ProjectSiteError?] = [:]
     private(set) var projectSiteErrorInFlight = Set<String>()
     private(set) var projectSiteErrorMessages: [String: String] = [:]
@@ -1490,6 +1493,55 @@ final class AppModel {
             }
         } catch {
             serviceError = "Could not read the editor preference: \(error.localizedDescription)"
+        }
+    }
+
+    func projectEnvironmentFile(for project: ProjectWire) -> ProjectEnvironmentFileSnapshot? {
+        projectEnvironmentFiles[project.path]
+    }
+
+    func loadProjectEnvironmentFile(_ project: ProjectWire) async -> Bool {
+        guard !isSettingsFixture,
+              project.registration == ProjectRegistrationKind.linked.rawValue,
+              project.availability == PathAvailability.available.rawValue else { return false }
+        projectEnvironmentFileInFlight.insert(project.path)
+        projectEnvironmentFileErrors.removeValue(forKey: project.path)
+        let client = makeCoreClient()
+        do {
+            try await client.connect()
+            let result = try await client.projectEnvironmentFile(.init(selector: project.id?.uuidString ?? project.path, workingDirectory: project.path))
+            await client.disconnect()
+            projectEnvironmentFiles[project.path] = result.fileSnapshot
+            projectEnvironmentFileInFlight.remove(project.path)
+            return true
+        } catch {
+            await client.disconnect()
+            projectEnvironmentFileErrors[project.path] = error.localizedDescription
+            projectEnvironmentFileInFlight.remove(project.path)
+            return false
+        }
+    }
+
+    func saveProjectEnvironmentFile(_ project: ProjectWire, contents: String, expectedRevision: String) async -> Bool {
+        guard !isSettingsFixture,
+              project.registration == ProjectRegistrationKind.linked.rawValue,
+              project.availability == PathAvailability.available.rawValue,
+              !projectEnvironmentFileInFlight.contains(project.path) else { return false }
+        projectEnvironmentFileInFlight.insert(project.path)
+        projectEnvironmentFileErrors.removeValue(forKey: project.path)
+        let client = makeCoreClient()
+        do {
+            try await client.connect()
+            let result = try await client.projectEnvironmentFile(.init(selector: project.id?.uuidString ?? project.path, workingDirectory: project.path, fileAction: .save, contents: contents, confirmed: true, expectedRevision: expectedRevision))
+            await client.disconnect()
+            projectEnvironmentFiles[project.path] = result.fileSnapshot
+            projectEnvironmentFileInFlight.remove(project.path)
+            return true
+        } catch {
+            await client.disconnect()
+            projectEnvironmentFileErrors[project.path] = error.localizedDescription
+            projectEnvironmentFileInFlight.remove(project.path)
+            return false
         }
     }
 

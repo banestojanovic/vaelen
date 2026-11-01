@@ -1522,6 +1522,7 @@ private struct ProjectSelectedDetail: View {
     @State private var confirmUnlink = false
     @State private var confirmStart = false
     @State private var confirmStop = false
+    @State private var showEnvironmentFileEditor = false
 
     private var report: ProjectEnvironmentReport? { model.projectReports.first { $0.identity.path == project.path } }
     private var routes: [RouteIntent]? { routesForProject(project, report: report, configured: model.configuredRoutes) }
@@ -1669,6 +1670,8 @@ private struct ProjectSelectedDetail: View {
                             } label: { Label("Open Site", systemImage: "safari") }
                         }
                         Button("Open in Editor", systemImage: "curlybraces") { model.openProjectInEditor(project) }.disabled(!model.canOpenProjectFolder(project))
+                        Button("Edit .env", systemImage: "doc.text") { showEnvironmentFileEditor = true }
+                            .disabled(!model.canOpenProjectFolder(project) || project.registration != ProjectRegistrationKind.linked.rawValue)
                         if let report {
                             let action = model.tablePlusAction(report)
                             Button("Open Database", systemImage: "cylinder.split.1x2") { model.openProjectDatabaseInTablePlus(report) }.disabled(!action.isEnabled).help(action.reason)
@@ -1719,6 +1722,10 @@ private struct ProjectSelectedDetail: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Selected project details for \(project.name)")
+        .sheet(isPresented: $showEnvironmentFileEditor) {
+            ProjectEnvironmentFileEditorSheet(project: project, model: model)
+                .frame(minWidth: 900, minHeight: 650)
+        }
         .confirmationDialog("Unlink \(project.name)?", isPresented: $confirmUnlink, titleVisibility: .visible) {
             Button("Unlink Project", role: .destructive) { Task { await model.unlinkProject(project) } }.settingsDestructiveTint().disabled(model.relationshipMutationInFlight)
             Button("Cancel", role: .cancel) { }
@@ -1784,6 +1791,120 @@ private struct ProjectSelectedDetail: View {
     }
     private func projectFact(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) { Text(label).font(.caption).foregroundStyle(.secondary).frame(width: 92, alignment: .leading); Text(value).font(.caption).textSelection(.enabled); Spacer(minLength: 0) }
+    }
+}
+
+private struct ProjectEnvironmentFileEditorSheet: View {
+    let project: ProjectWire
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+    @State private var confirmSave = false
+
+    private var snapshot: ProjectEnvironmentFileSnapshot? { model.projectEnvironmentFile(for: project) }
+    private var isDirty: Bool { draft != snapshot?.contents }
+    private var diffRows: [(String, String)] {
+        guard let example = snapshot?.exampleContents else { return [] }
+        let exampleLines = example.components(separatedBy: "\n")
+        let draftLines = draft.components(separatedBy: "\n")
+        let difference = draftLines.difference(from: exampleLines)
+        let removed = Set(difference.removals.compactMap { change -> Int? in
+            guard case .remove(let offset, _, _) = change else { return nil }
+            return offset
+        })
+        let inserted = Set(difference.insertions.compactMap { change -> Int? in
+            guard case .insert(let offset, _, _) = change else { return nil }
+            return offset
+        })
+        return exampleLines.enumerated().compactMap { index, line in removed.contains(index) ? ("−", line) : nil }
+            + draftLines.enumerated().compactMap { index, line in inserted.contains(index) ? ("+", line) : nil }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Project .env").font(.title2.weight(.semibold))
+                    Text(project.path).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                Spacer()
+                Button("Reload", systemImage: "arrow.clockwise") { Task { await reload() } }
+                    .disabled(model.projectEnvironmentFileInFlight.contains(project.path))
+            }
+            Text("Comments, blank lines, and key order are kept as text. Review the comparison before saving. Environment values may include secrets.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if model.projectEnvironmentFileInFlight.contains(project.path) && snapshot == nil {
+                ProgressView("Loading .env…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let error = model.projectEnvironmentFileErrors[project.path], snapshot == nil {
+                ContentUnavailableView("Could Not Load .env", systemImage: "doc.text.magnifyingglass", description: Text(error))
+            } else if snapshot == nil {
+                ContentUnavailableView("Project .env Unavailable", systemImage: "doc.text.magnifyingglass", description: Text("Reload to inspect the linked project's existing .env file."))
+            } else {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(".env").font(.headline)
+                        TextEditor(text: $draft).font(.system(.body, design: .monospaced)).border(Color.secondary.opacity(0.25))
+                            .disabled(model.projectEnvironmentFileInFlight.contains(project.path))
+                            .accessibilityLabel("Project environment file contents")
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Difference from .env.example").font(.headline)
+                        if snapshot?.exampleContents == nil {
+                            ContentUnavailableView("No .env.example", systemImage: "doc.text", description: Text("Add an example file to compare project settings."))
+                        } else if diffRows.isEmpty {
+                            ContentUnavailableView("Files Match", systemImage: "checkmark.circle", description: Text("The project .env matches .env.example."))
+                        } else {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    ForEach(Array(diffRows.enumerated()), id: \.offset) { _, row in
+                                        Text("\(row.0) \(row.1)")
+                                            .font(.system(.caption, design: .monospaced))
+                                            .foregroundStyle(row.0 == "+" ? Color.green : Color.red)
+                                            .textSelection(.enabled)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                }.padding(8)
+                            }.border(Color.secondary.opacity(0.25))
+                        }
+                    }
+                    .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if let error = model.projectEnvironmentFileErrors[project.path] {
+                    Label(error, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save Changes…", systemImage: "square.and.arrow.down") { confirmSave = true }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(snapshot == nil || !isDirty || model.projectEnvironmentFileInFlight.contains(project.path))
+            }
+        }
+        .padding(20)
+        .task(id: project.path) { await reload() }
+        .confirmationDialog("Save project .env changes?", isPresented: $confirmSave, titleVisibility: .visible) {
+            Button("Save .env") {
+                guard let snapshot else { return }
+                let submitted = draft
+                Task {
+                    if await model.saveProjectEnvironmentFile(project, contents: submitted, expectedRevision: snapshot.revision),
+                       let updated = model.projectEnvironmentFile(for: project) {
+                        if draft == submitted { draft = updated.contents }
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("Vaelen will replace only this project's .env after checking that it has not changed since it was loaded.")
+        }
+    }
+
+    private func reload() async {
+        if await model.loadProjectEnvironmentFile(project), let snapshot {
+            draft = snapshot.contents
+        }
     }
 }
 

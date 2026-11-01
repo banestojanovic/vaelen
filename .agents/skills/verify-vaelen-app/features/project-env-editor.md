@@ -1,0 +1,5 @@
+# Edit a linked project's `.env`
+
+Use a disposable linked project with `.env` and `.env.example` files. Open Settings → Projects, select the project, and choose **Edit .env**. Confirm the editor shows raw file text and a line comparison against `.env.example`. Edit text while retaining comments and ordering, choose **Save Changes…**, review the replacement and revision-check confirmation, and save. Verify the saved bytes, preserved file mode, and unchanged example file from the fixture. With unsaved draft text present, temporarily make `.env` unavailable and choose **Reload**; confirm the error appears while the draft remains in the editor. Restore the file and confirm a successful Reload replaces the draft with the current file contents.
+
+The native journey is recorded at `artifacts/verification/20261031EnvEditor/result.txt`. Core limits files to 2 MiB, refuses symbolic links and stale revisions, writes a restrictive temporary file before applying the original mode, and replaces only after explicit confirmation and a second revision check. The disposable journey does not cover every filesystem provider or dotenv dialect.

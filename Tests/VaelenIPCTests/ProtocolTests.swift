@@ -301,4 +301,12 @@ final class ProtocolTests: XCTestCase {
         let response = IPCResponse(id: UUID(), result: .projectDatabase(.init(snapshot: snapshot, connectionURL: "postgresql://shop:secret@127.0.0.1:15432/shop")))
         XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
     }
+
+    func testProjectEnvironmentFileRequestAndResultRoundTripThroughJSON() throws {
+        let request = IPCRequest(method: .projectEnvironmentFile, params: .projectEnvironmentFile(.init(selector: "Shop", workingDirectory: "/tmp/shop", fileAction: .save, contents: "# keep\nAPP_NAME=Shop\n", confirmed: true, expectedRevision: "revision")))
+        XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(request)), request)
+        let snapshot = ProjectEnvironmentFileSnapshot(projectName: "Shop", projectPath: "/tmp/shop", contents: "# keep\nAPP_NAME=Shop\n", exampleContents: "# sample\nAPP_NAME=Example\n", revision: "revision")
+        let response = IPCResponse(id: UUID(), result: .projectEnvironmentFile(.init(fileSnapshot: snapshot)))
+        XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
+    }
 }
