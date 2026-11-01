@@ -47,7 +47,11 @@ Done: PHP provider metadata reads now honor the request timeout even if URLSessi
 
 Done: The pending Services and Cloudflare sharing integration is reconciled in the current staged feature slice. `Scripts/test.sh --skip-update --disable-automatic-resolution` passes on the exact staged snapshot. The five local service modules, Services inventory, Cloudflare Quick Tunnel Core/UI flow, IPC wiring, tests, and verification recipes are now ready for the feature commit. The MySQL lifecycle timeout fixture now sets its short client timeout after initialization; the focused `MySQLRuntimeLifecycleTests` suite and full suite pass.
 
-Next: Reconcile the remaining pre-existing changes into intended feature-sized commits, then establish a clean buildable checkout and full-suite result before starting the separate public-beta readiness task. No additional roadmap feature is scheduled; branch workspaces with database copy remain conditional on a request.
+Done: The Cloudflare sharing recipe is indexed and its `project-sharing` fixture is accepted by both the app-fixture launcher and cleanup script. `bash -n`, local recipe links, `git diff --check`, and the full `Scripts/test.sh --skip-update --disable-automatic-resolution` suite pass.
+
+Done: Reconciliation commits are `b85fc7e` (local services and Quick Tunnel), `1235e1f` (MySQL lifecycle timeout fixture), and `8824424` (Xdebug configuration IPC projection). The clean `dev` branch passes the full suite. Its native Swift app sources compiled in the Debug Xcode build; packaging stopped at the privileged-daemon embed because that phase requires a non-ad-hoc signing identity. No signing was performed. The existing signed Debug Services and project-sharing fixture build evidence is recorded above. Remaining comment, historical audit/evidence, and development-tool changes are preserved in `goal-reconcile-nonfeature-preserve-2026-11-01` rather than included in user-feature commits.
+
+Next: Start the separate public-beta readiness task from the clean `dev` branch. No additional roadmap feature is scheduled; branch workspaces with database copy remain conditional on a request.
 
 ## Cautions
 
