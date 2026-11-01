@@ -2104,22 +2104,25 @@ private struct ProjectAdoptionControls: View {
         return "\(route.hostname) → \(route.documentRoot ?? existingRouteRoot) · TLS \(route.tls.rawValue)"
     }
     private var bindingSummary: String {
-        bindings.isEmpty ? "none" : bindings.map { "\($0.kind.rawValue) \($0.alias.value) → \($0.instance.value) (\($0.version ?? "unversioned"))" }.joined(separator: "; ")
+        bindings.isEmpty ? "none" : bindings.map { "\(serviceKindLabel($0.kind)) \($0.alias.value) → \($0.instance.value) (\($0.version ?? "unversioned"))" }.joined(separator: "; ")
     }
     private func fact(_ label: String, _ value: String) -> some View { Text("\(label) · \(value)").font(.caption2).textSelection(.enabled) }
+    private func serviceKindLabel(_ kind: ProjectServiceKind) -> String {
+        kind == .valkey ? "Redis (Valkey)" : kind.rawValue.capitalized
+    }
 
     @ViewBuilder private func serviceEditor(_ inventory: ServiceInstanceInventoryResult) -> some View {
         let eligibleEntries = inventory.entries.filter { $0.eligibleForProjectBinding == true }
         let eligibleKinds = Set(eligibleEntries.map(\.instance.kind)).sorted { $0.rawValue < $1.rawValue }
         Text("Eligible local service instances").font(.caption.weight(.semibold))
         ForEach(eligibleEntries, id: \.identity) { e in
-            Text("\(e.instance.kind.rawValue) \(e.instance.name.value) · package/version \(e.instance.packageIdentifier) · \(e.instance.endpoint.displayEndpoints.joined(separator: ", ")) · data \(e.instance.dataDirectory) · state/health \(state.instanceHealth["\(e.instance.kind.rawValue):\(e.instance.name.value)"] ?? "unavailable") · owners \(owners(e.owners))")
+            Text("\(serviceKindLabel(e.instance.kind)) \(e.instance.name.value) · package/version \(e.instance.packageIdentifier) · \(e.instance.endpoint.displayEndpoints.joined(separator: ", ")) · data \(e.instance.dataDirectory) · state/health \(state.instanceHealth["\(e.instance.kind.rawValue):\(e.instance.name.value)"] ?? "unavailable") · owners \(owners(e.owners))")
                 .font(.caption2).textSelection(.enabled)
         }
         HStack {
             Picker("Kind", selection: $kind) {
                 Text("Kind").tag(ProjectServiceKind?.none)
-                ForEach(eligibleKinds, id: \.self) { Text($0.rawValue.capitalized).tag(ProjectServiceKind?.some($0)) }
+                ForEach(eligibleKinds, id: \.self) { Text(serviceKindLabel($0)).tag(ProjectServiceKind?.some($0)) }
             }.pickerStyle(.menu).onChange(of: kind) { _, selectedKind in
                 instanceName = eligibleEntries.first(where: { $0.instance.kind == selectedKind })?.instance.name.value
             }
