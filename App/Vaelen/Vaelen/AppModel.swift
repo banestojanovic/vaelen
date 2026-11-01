@@ -165,6 +165,7 @@ final class AppModel {
     private var serviceErrorService: String?
     private(set) var startupServiceIssues: [String: String] = [:]
     private(set) var isQuitting = false
+    private(set) var laravelProjectCreationInFlight = false
     private(set) var refreshError: String?
     private(set) var coreLaunchError: String?
     private(set) var relationshipError: String?
@@ -1832,6 +1833,48 @@ final class AppModel {
         }
     }
 
+    func beginLaravelProjectCreation() -> Bool {
+        guard !isQuitting, !laravelProjectCreationInFlight, beginRelationshipMutation("Creating Laravel project…") else { return false }
+        laravelProjectCreationInFlight = true
+        return true
+    }
+
+    func linkLaravelProject(at path: String) async -> Bool {
+        guard laravelProjectCreationInFlight, relationshipMutationInFlight else { return false }
+        let commandClient = makeCoreClient()
+        do {
+            try await commandClient.connect()
+            _ = try await commandClient.link(path: path, workingDirectory: FileManager.default.homeDirectoryForCurrentUser.path, name: nil)
+            try await reconcileProjectRelationships(using: commandClient)
+            await commandClient.disconnect()
+            finishLaravelProjectCreation()
+            Task { await refresh(); await refreshNodeSelections() }
+            return true
+        } catch {
+            await commandClient.disconnect()
+            finishLaravelProjectCreation(error: error)
+            return false
+        }
+    }
+
+    func finishLaravelProjectCreation(error: Error? = nil) {
+        laravelProjectCreationInFlight = false
+        finishRelationshipMutation(error: error)
+    }
+
+    func resolvePHPForNewProject(in directory: String) async throws -> PHPResolveResult {
+        let commandClient = makeCoreClient()
+        do {
+            try await commandClient.connect()
+            let result = try await commandClient.resolvePHPExecutable(workingDirectory: directory)
+            await commandClient.disconnect()
+            return result
+        } catch {
+            await commandClient.disconnect()
+            throw error
+        }
+    }
+
     func unlinkProject(_ project: ProjectWire) async {
         guard beginRelationshipMutation("Unlinking project…") else { return }
         let commandClient = makeCoreClient()
@@ -2324,7 +2367,7 @@ final class AppModel {
             return
         }
 
-        guard !serviceOperationIsBusy, !relationshipMutationInFlight else {
+        guard !serviceOperationIsBusy, !relationshipMutationInFlight, !laravelProjectCreationInFlight else {
             serviceError = "Vaelen is finishing the current operation. Try Quit again when it completes."
             return
         }

@@ -20,6 +20,7 @@ private enum WorkspaceSection: String, CaseIterable, Hashable, Identifiable {
 struct WorkspaceWindow: View {
     let model: AppModel
     @State private var selection: WorkspaceSection = .projects
+    @State private var isLaravelWizardPresented = false
 
     var body: some View {
         NavigationSplitView {
@@ -42,6 +43,9 @@ struct WorkspaceWindow: View {
             }
         }
         .frame(minWidth: 850, minHeight: 560)
+        .sheet(isPresented: $isLaravelWizardPresented) {
+            LaravelProjectWizard(model: model)
+        }
         .onAppear { model.startMonitoring() }
         .onDisappear { SettingsWindowActivation.restoreMenuBarOnlyActivation() }
     }
@@ -77,6 +81,10 @@ struct WorkspaceWindow: View {
                         Text("Your local PHP projects").foregroundStyle(.secondary)
                     }
                     Spacer()
+                    Button("New Laravel Project", systemImage: "plus") {
+                        isLaravelWizardPresented = true
+                    }
+                    .disabled(model.relationshipMutationInFlight)
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
                 }.padding(22)
                 ProjectsView(projects: projects, reports: model.projectReports, model: model)
