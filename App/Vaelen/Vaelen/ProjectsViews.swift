@@ -451,6 +451,8 @@ struct ProjectCard: View {
         return values.isEmpty ? nil : values.joined(separator: " · ")
     }
 
+}
+
 private struct ProjectDevProcessControls: View {
     let project: ProjectWire
     let model: AppModel

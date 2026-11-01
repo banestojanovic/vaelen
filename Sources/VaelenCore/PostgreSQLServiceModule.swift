@@ -122,6 +122,31 @@ public final class PostgreSQLServiceModule: @unchecked Sendable {
         return PostgreSQLServiceStatus(record: record, health: "healthy", pid: evidence.pid, queryOutput: output)
     }
 
+    public func databaseNames(id: ServiceInstanceID) throws -> [String] {
+        guard try status(id: id).health == "healthy" else {
+            throw PostgreSQLServiceError.processFailure("The PostgreSQL instance must be healthy before listing project databases.")
+        }
+        let package = try validatedPackage()
+        guard let port = try repository.instance(id)?.endpoint.portNumbers.first else { throw PostgreSQLServiceError.missingInstance }
+        let query = "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname"
+        let result = try run(package.appendingPathComponent("bin/psql"), ["-X", "-h", "127.0.0.1", "-p", "\(port)", "-d", "postgres", "-At", "-v", "ON_ERROR_STOP=1", "-c", query], timeout: 8)
+        guard result.status == 0 else { throw PostgreSQLServiceError.processFailure(result.output) }
+        return result.output.split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    public func createDatabase(id: ServiceInstanceID, named name: String) throws {
+        guard name.range(of: "^[A-Za-z0-9_-]{1,63}\\z", options: .regularExpression) != nil else {
+            throw PostgreSQLServiceError.processFailure("The database name must contain only letters, numbers, underscores, or hyphens.")
+        }
+        guard try status(id: id).health == "healthy" else {
+            throw PostgreSQLServiceError.processFailure("The PostgreSQL instance must be healthy before creating a project database.")
+        }
+        let package = try validatedPackage()
+        guard let port = try repository.instance(id)?.endpoint.portNumbers.first else { throw PostgreSQLServiceError.missingInstance }
+        let result = try run(package.appendingPathComponent("bin/createdb"), ["-h", "127.0.0.1", "-p", "\(port)", "postgres", name], timeout: 8)
+        guard result.status == 0 else { throw PostgreSQLServiceError.processFailure(result.output) }
+    }
+
     public func start(id: ServiceInstanceID) throws {
         lock.lock(); defer { lock.unlock() }
         guard let record = try repository.instance(id) else { throw PostgreSQLServiceError.missingInstance }

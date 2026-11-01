@@ -292,6 +292,29 @@ public final class MySQLModule: @unchecked Sendable {
         return .init(record: record, health: observed.health)
     }
 
+    public func databaseNamesForProject() throws -> [String] {
+        let observed = status()
+        guard observed.state == .running, observed.health == "healthy",
+              let package = selectedPackage() else {
+            throw MySQLModuleError.processFailed("MySQL must be healthy before listing project databases.")
+        }
+        return try databaseNames(package: package, paths: instancePaths(package: package))
+    }
+
+    public func createProjectDatabase(named name: String) throws {
+        guard name.range(of: "^[A-Za-z0-9_-]{1,64}\\z", options: .regularExpression) != nil else {
+            throw MySQLModuleError.validationFailed("The database name must contain only letters, numbers, underscores, or hyphens.")
+        }
+        let observed = status()
+        guard observed.state == .running, observed.health == "healthy",
+              let package = selectedPackage() else {
+            throw MySQLModuleError.processFailed("MySQL must be healthy before creating a project database.")
+        }
+        let paths = instancePaths(package: package)
+        let sql = "CREATE DATABASE `\(name)`"
+        _ = try runClient(package.clientPath, paths: paths, arguments: ["--defaults-extra-file=\(paths.credentials.path)", "-e", sql], timeout: clientCommandTimeout)
+    }
+
     public func start() throws -> MySQLStatus {
         guard let package = selectedPackage() else { throw MySQLModuleError.packageMissing(manifest.version) }; guard instanceMetadata()?.initialized == true else { throw MySQLModuleError.notInitialized }
         let paths = instancePaths(package: package); let current = status(); if current.state == .running { return current }; if current.state == .unhealthy || current.state == .conflict { if let record = processRecord(paths), processExists(record.pid) { throw MySQLModuleError.processIdentityMismatch }; try? manager.removeItem(at: paths.process) }

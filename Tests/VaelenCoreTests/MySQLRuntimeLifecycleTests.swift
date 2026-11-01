@@ -3,6 +3,25 @@ import Darwin
 @testable import VaelenCore
 
 final class MySQLRuntimeLifecycleTests: XCTestCase {
+    func testProjectDatabaseListAndCreationUseTheExactIsolatedInstance() throws {
+        let installedLayout = VaelenFilesystemLayout()
+        let installed = try JSONDecoder().decode(MySQLPackage.self, from: Data(contentsOf: installedLayout.mysqlPackagesDirectoryURL.appendingPathComponent("8.4.11/.vaelen-package.json")))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vm-project-database-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let (module, layout) = try makeModule(named: "project-db", root: root, installed: installed)
+        defer {
+            if module.status().pid != nil { _ = try? module.stop() }
+            try? FileManager.default.removeItem(at: root)
+        }
+        try module.initialize()
+        try module.start()
+
+        XCTAssertFalse(try module.databaseNamesForProject().contains("vaelen_ui_test"))
+        try module.createProjectDatabase(named: "vaelen_ui_test")
+        XCTAssertTrue(try module.databaseNamesForProject().contains("vaelen_ui_test"))
+        XCTAssertThrowsError(try module.createProjectDatabase(named: "invalid/name"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: layout.mysqlInstancesDirectoryURL.appendingPathComponent("project-db/data").path))
+    }
+
     func testConfiguredInstanceMigratesTo3306WithoutReinitializingData() throws {
         guard !isPortListening(3306) else { throw XCTSkip("canonical MySQL port is occupied") }
         let installedLayout = VaelenFilesystemLayout()
@@ -152,10 +171,11 @@ final class MySQLRuntimeLifecycleTests: XCTestCase {
             try Data(script.utf8).write(to: wrapper)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
             let package = MySQLPackage(version: installed.version, architecture: installed.architecture, packagePath: installed.packagePath, serverPath: installed.serverPath, clientPath: installed.clientPath, adminPath: wrapper.path, source: installed.source, artifactSHA256: installed.artifactSHA256, signatureURL: installed.signatureURL, license: installed.license, installedAt: installed.installedAt)
-            let fixture = try makeModule(named: name, root: fixtureRoot, installed: package, clientCommandTimeout: 1.5, shutdownTimeout: 0.3)
+            let fixture = try makeModule(named: name, root: fixtureRoot, installed: package, shutdownTimeout: 0.3)
             let module = fixture.module
             defer { if module.status().pid != nil { _ = try? module.stop() } }
             try module.initialize()
+            module.clientCommandTimeout = 1.5
             print("timeout acceptance: \(name) initialized")
             let sentinel = URL(fileURLWithPath: module.status().datadir).appendingPathComponent("preserve.txt")
             try Data("preserve".utf8).write(to: sentinel)
