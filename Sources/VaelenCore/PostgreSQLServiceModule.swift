@@ -143,7 +143,7 @@ public final class PostgreSQLServiceModule: @unchecked Sendable {
         }
         let package = try validatedPackage()
         guard let port = try repository.instance(id)?.endpoint.portNumbers.first else { throw PostgreSQLServiceError.missingInstance }
-        let result = try run(package.appendingPathComponent("bin/createdb"), ["-h", "127.0.0.1", "-p", "\(port)", "postgres", name], timeout: 8)
+        let result = try run(package.appendingPathComponent("bin/psql"), ["-X", "-h", "127.0.0.1", "-p", "\(port)", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "CREATE DATABASE \"\(name)\""], timeout: 8)
         guard result.status == 0 else { throw PostgreSQLServiceError.processFailure(result.output) }
     }
 
