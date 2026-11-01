@@ -29,6 +29,7 @@ enum CLICommand {
     case unlink(path: String?)
     case links(json: Bool)
     case edit(selector: String?)
+    case tinker(selector: String?)
     case park(path: String?)
     case unpark(path: String?)
     case parks(json: Bool)
@@ -246,7 +247,7 @@ struct VaelenCLIMain {
               isatty(STDOUT_FILENO) == 1 else { print(text); return }
         let rendered = text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
             let value = String(line)
-            if groupTitle(for: value) || (["project", "php", "mysql", "mailpit", "routing", "route", "dns", "tls", "ports", "shell", "status", "link", "unlink", "park", "unpark", "links", "parks", "parked", "sites", "open", "db", "site", "site driver", "site info", "list"].contains(value)) {
+            if groupTitle(for: value) || (["project", "php", "mysql", "mailpit", "routing", "route", "dns", "tls", "ports", "shell", "status", "link", "unlink", "park", "unpark", "links", "parks", "parked", "sites", "open", "db", "tinker", "site", "site driver", "site info", "list"].contains(value)) {
                 return "\u{001B}[1;36m\(value)\u{001B}[0m"
             }
             if value.hasPrefix("  "), let gap = value.range(of: "  ", range: value.index(value.startIndex, offsetBy: 2)..<value.endIndex) {
@@ -443,6 +444,7 @@ struct VaelenCLIMain {
             return .routeTLS(hostname: args.count == 2 ? args[1] : nil, secure: first == "secure")
         case "links": return .links(json: try listJSONOption(args))
         case "edit": guard args.count <= 2 else { throw CLIError.commandUsage("edit") }; return .edit(selector: args.count == 2 ? args[1] : nil)
+        case "tinker": guard args.count <= 2 else { throw CLIError.commandUsage("tinker") }; return .tinker(selector: args.count == 2 ? args[1] : nil)
         case "parks", "paths": return .parks(json: try listJSONOption(args))
         case "parked": return .parked(json: try listJSONOption(args))
         case "sites": return .sites(json: try listJSONOption(args))
@@ -1018,6 +1020,20 @@ struct VaelenCLIMain {
                 }
             }
             print(HumanOutput.message("Opening \(project.name) in \(preference.bundleIdentifier): \(project.path)"))
+        case .tinker(let selector):
+            let projects = try await client.linkedProjects()
+            let project = try selectedProject(selector, projects: projects, workingDirectory: workingDirectory)
+            guard project.availability == PathAvailability.available.rawValue,
+                  FileManager.default.isReadableFile(atPath: project.path),
+                  FileManager.default.fileExists(atPath: project.path + "/artisan") else {
+                throw CLIError.message("A readable Laravel Artisan project is required for Tinker: \(displayPath(project.path)).")
+            }
+            let php = try await client.resolvePHPExecutable(workingDirectory: project.path)
+            var command = [php.cliPath]
+            if let cliIniPath = php.cliIniPath { command += ["-c", cliIniPath] }
+            command += ["artisan", "tinker"]
+            try TerminalCommandLauncher.open(command: command, workingDirectory: URL(fileURLWithPath: project.path, isDirectory: true))
+            print(HumanOutput.message("Opening Laravel Tinker for \(project.name) in Terminal."))
         case .park(let path):
             let result = try await client.park(path: path, workingDirectory: workingDirectory)
             guard let parked = result.path else { throw CLIError.message("Core returned no parked path.") }

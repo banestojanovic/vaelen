@@ -1673,6 +1673,7 @@ private struct ProjectSelectedDetail: View {
                         Button("Open Terminal", systemImage: "terminal") { model.openProjectTerminal(project) }.disabled(!model.canOpenProjectFolder(project))
                         Button("Edit .env", systemImage: "doc.text") { showEnvironmentFileEditor = true }
                             .disabled(!model.canOpenProjectFolder(project) || project.registration != ProjectRegistrationKind.linked.rawValue)
+                        Button("Tinker", systemImage: "terminal") { model.openProjectTinker(project) }.disabled(!model.canOpenProjectFolder(project))
                         if let report {
                             let action = model.tablePlusAction(report)
                             Button("Open Database", systemImage: "cylinder.split.1x2") { model.openProjectDatabaseInTablePlus(report) }.disabled(!action.isEnabled).help(action.reason)
@@ -2346,6 +2347,8 @@ private struct ExplicitProjectRow: View {
                     Button("Open in Editor", systemImage: "curlybraces") { model.openProjectInEditor(project) }
                         .disabled(!model.canOpenProjectFolder(project))
                     Button("Open Terminal", systemImage: "terminal") { model.openProjectTerminal(project) }
+                        .disabled(!model.canOpenProjectFolder(project))
+                    Button("Tinker", systemImage: "terminal") { model.openProjectTinker(project) }
                         .disabled(!model.canOpenProjectFolder(project))
                     if let report {
                         let action = model.tablePlusAction(report)

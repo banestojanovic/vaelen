@@ -1509,6 +1509,28 @@ final class AppModel {
         }
     }
 
+    func openProjectTinker(_ project: ProjectWire) {
+        guard canOpenProjectFolder(project), FileManager.default.fileExists(atPath: project.path + "/artisan") else {
+            serviceError = "Laravel Artisan is unavailable in \(project.path)."
+            return
+        }
+        Task {
+            let client = makeCoreClient()
+            do {
+                try await client.connect()
+                let php = try await client.resolvePHPExecutable(workingDirectory: project.path)
+                await client.disconnect()
+                var command = [php.cliPath]
+                if let cliIniPath = php.cliIniPath { command += ["-c", cliIniPath] }
+                command += ["artisan", "tinker"]
+                try TerminalCommandLauncher.open(command: command, workingDirectory: URL(fileURLWithPath: project.path, isDirectory: true))
+            } catch {
+                await client.disconnect()
+                serviceError = "Could not open Tinker for \(project.name): \(error.localizedDescription)"
+            }
+        }
+    }
+
     func projectEnvironmentFile(for project: ProjectWire) -> ProjectEnvironmentFileSnapshot? {
         projectEnvironmentFiles[project.path]
     }

@@ -127,6 +127,9 @@ final class ProjectRelationshipCLIParsingTests: XCTestCase {
         guard case .edit(selector: nil) = try VaelenCLIMain.parse(["edit"]) else { return XCTFail("edit should support current-directory project selection") }
         guard case .edit(selector: "sample") = try VaelenCLIMain.parse(["edit", "sample"]) else { return XCTFail("edit selector was not parsed") }
         XCTAssertThrowsError(try VaelenCLIMain.parse(["edit", "one", "two"]))
+        guard case .tinker(selector: nil) = try VaelenCLIMain.parse(["tinker"]) else { return XCTFail("tinker should use current-directory project selection") }
+        guard case .tinker(selector: "sample") = try VaelenCLIMain.parse(["tinker", "sample"]) else { return XCTFail("tinker selector was not parsed") }
+        XCTAssertThrowsError(try VaelenCLIMain.parse(["tinker", "one", "two"]))
     }
 
     func testHelpDocumentsProjectRelationshipSyntax() throws {
