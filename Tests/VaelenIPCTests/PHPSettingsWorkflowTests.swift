@@ -4,9 +4,6 @@ import CryptoKit
 @testable import VaelenIPC
 @testable import VaelenDaemonSupport
 
-/// Real typed install/catalog/configuration/save requests against isolated Core
-/// state. Only the already-installed executables are read to make local archives;
-/// no live package, default, project, configuration, or service is changed.
 @MainActor
 final class PHPSettingsWorkflowTests: XCTestCase {
     func testMissingFeedCauseSurvivesCoreErrorMapping() async throws {
@@ -45,6 +42,8 @@ final class PHPSettingsWorkflowTests: XCTestCase {
         }).first else {
             throw XCTSkip("Read-only installed PHP 8.4 required for isolated eligibility check")
         }
+        let installedVersion = try XCTUnwrap(PHPVersion(live.version))
+        let publishedVersion = PHPVersion(major: installedVersion.major, minor: installedVersion.minor, patch: installedVersion.patch + 1).description
         let directory = layout.phpPackagesDirectoryURL.appendingPathComponent(live.version)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let package = PHPPackage(version: live.version, architecture: live.architecture, packagePath: directory.path, cliPath: live.cliPath, fpmPath: live.fpmPath, source: live.source, cliSHA256: live.cliSHA256, fpmSHA256: live.fpmSHA256, installedAt: live.installedAt)
@@ -52,7 +51,7 @@ final class PHPSettingsWorkflowTests: XCTestCase {
         let fetches = OfficialReleaseFetchCounter()
         let official = PHPReleaseAdvisoryStore(directory: layout.stateDirectoryURL, fetch: { _ in
             fetches.record()
-            return Data(#"{"version":"8.4.27","date":"21 Oct 2026","tags":[]}"#.utf8)
+            return Data("{\"version\":\"\(publishedVersion)\",\"date\":\"21 Oct 2026\",\"tags\":[]}".utf8)
         })
         let location = CountingPHPManifestLocation()
         let module = PHPModule(layout: layout, location: location, officialReleaseStore: official)
@@ -71,7 +70,7 @@ final class PHPSettingsWorkflowTests: XCTestCase {
         let explicit = await dispatcher.dispatch(IPCRequest(method: .phpCatalogCheck), handshaken: true)
         XCTAssertNotNil(explicit.response.error, "Provider failure must remain visible")
         XCTAssertEqual(fetches.count, 2, "Explicit update checking must force the independent official source")
-        XCTAssertEqual(try module.runtimeCatalog().updateReports?.first?.upstreamRelease?.version, "8.4.27")
+        XCTAssertEqual(try module.runtimeCatalog().updateReports?.first?.upstreamRelease?.version, publishedVersion)
     }
 
     func testCachedInstallPublishesCacheVerificationInstallAndCompletionPhases() async throws {
@@ -140,8 +139,6 @@ final class PHPSettingsWorkflowTests: XCTestCase {
         XCTAssertEqual(first.versions.map(\.version), ["8.4.23"])
         let shared = first.defaultSettings
 
-        // The regression: an existing (non-nil) configuration snapshot predates
-        // a second, numerically lower installed version. No client/model relaunch.
         editor.invalidateReads()
         let lowerPackage = try await client.phpInstall("8.3.29")
         XCTAssertEqual(lowerPackage.version, "8.3.29")
@@ -169,15 +166,12 @@ final class PHPSettingsWorkflowTests: XCTestCase {
         XCTAssertEqual(readBack.versions.first { $0.version == "8.4.23" }?.settings, shared)
         XCTAssertEqual(editor.draft(for: higherContext, settings: shared).memory, "768")
 
-        // Saving shared values changes only inherited versions, not this override.
         let changedShared = PHPSettingsValues(uploadLimitMB: 16, memoryLimitMB: 192, maxExecutionTimeSeconds: 45, maxInputVariables: 1500, postLimitMB: 17)
         await editor.save(context: .shared, settings: changedShared) { try await client.updatePHPConfiguration(version: nil, settings: changedShared) }
         let afterShared = try await client.phpConfiguration()
         XCTAssertEqual(afterShared.versions.first { $0.version == "8.3.29" }?.settings, changed)
         XCTAssertEqual(afterShared.versions.first { $0.version == "8.4.23" }?.settings, changedShared)
 
-        // Exercise an actual Core save rejection and prove a successful read
-        // cannot hide it. Reset failure is also returned by isolated Core.
         let invalid = PHPSettingsValues(uploadLimitMB: 0, memoryLimitMB: 512, maxExecutionTimeSeconds: 30, maxInputVariables: 2000, postLimitMB: 8)
         await editor.save(context: lowerContext, settings: invalid) { try await client.updatePHPConfiguration(version: "8.3.29", settings: invalid) }
         await editor.refresh { try await client.phpConfiguration() }

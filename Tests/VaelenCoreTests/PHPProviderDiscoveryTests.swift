@@ -1,10 +1,9 @@
+import CryptoKit
 import Foundation
 import XCTest
 import VaelenTestSupport
 @testable import VaelenCore
 
-/// Coverage for the behaviour the provider integration must get right, all of it
-/// deterministic and independent of provider uptime.
 final class PHPProviderDiscoveryTests: XCTestCase {
     private var root: URL!
     private var layout: VaelenFilesystemLayout!
@@ -144,10 +143,6 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         try PHPModule.transferArtifact(source: source.url!, destination: destination, progress: PHPArtifactProgressSink { bytes, total in samples?.append(bytes, total) }, configuration: configuration)
     }
 
-    // MARK: - Discovery
-
-    /// A provider check must find a patch published after the app was built, and
-    /// make it installable without a new Vaelen release.
     func testCheckDiscoversNewerPatchPublishedAfterTheBuild() throws {
         let shipped = try manifestFixture(version: "8.4.23", cliSHA: "a", fpmSHA: "b")
         let feed = Self.feed(published: ["8.4.23-cli", "8.4.23-fpm", "8.4.24-cli", "8.4.24-fpm"])
@@ -159,11 +154,11 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         let manifest = try XCTUnwrap(discovered.first)
         XCTAssertEqual(manifest.artifacts["cli"]?.url, PHPPackageProvider.artifactURL(version: "8.4.24", kind: "cli"))
         XCTAssertEqual(manifest.artifacts["fpm"]?.url, PHPPackageProvider.artifactURL(version: "8.4.24", kind: "fpm"))
-        // Discovered digests are recorded from received bytes, never invented.
+
         XCTAssertEqual(manifest.artifacts["cli"]?.sha256, "")
         XCTAssertFalse(manifest.verification.isPinnedByReview)
         XCTAssertEqual(manifest.verification.authenticity, PHPPackageProvider.authenticity)
-        // The new version is offered through the normal catalog.
+
         XCTAssertTrue(try location.knownManifests().map(\.phpVersion).contains("8.4.24"))
     }
 
@@ -242,40 +237,34 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         XCTAssertEqual(legacyProvider["channel"] as? String, PHPPackageProvider.legacyChannel)
     }
 
-    /// Discovery must not invent versions for unsupported lines or regress.
     func testDiscoveryOnlyAdvancesSupportedLinesAndNeverRegresses() throws {
         let shipped = try manifestFixture(version: "8.4.23", cliSHA: "a", fpmSHA: "b")
-        // 8.4 is behind, 8.6 is an unsupported new line, 8.5 is known nowhere.
+
         let feed = Self.feed(published: ["8.4.23-cli", "8.4.23-fpm", "8.4.22-cli", "8.4.22-fpm", "8.6.0-cli", "8.6.0-fpm"])
         let location = BundledPHPManifestLocation(catalog: PHPManifestCatalog(manifests: [shipped]), stateDirectory: layout.stateDirectoryURL, now: { Self.now }, fetchFeed: { feed })
         try location.checkCatalogNow()
         XCTAssertEqual(location.discoveredManifests().map(\.phpVersion), [], "An older patch and an unsupported new line must not be offered.")
     }
 
-    /// A version the provider publishes but Vaelen has not recorded must be
-    /// advertised as unverified, never as installable.
     func testAdvertisedButUnverifiedIsSeparateFromInstallable() throws {
         let shipped = try manifestFixture(version: "8.4.23", cliSHA: "a", fpmSHA: "b")
         let feed = Self.feed(published: ["8.4.23-cli", "8.4.23-fpm", "8.4.24-cli", "8.4.24-fpm"])
         let location = BundledPHPManifestLocation(catalog: PHPManifestCatalog(manifests: [shipped]), stateDirectory: layout.stateDirectoryURL, now: { Self.now }, fetchFeed: { feed })
-        // Before any check, nothing is discovered.
+
         XCTAssertEqual(location.discoveredManifests().map(\.phpVersion), [])
         try location.checkCatalogNow()
         XCTAssertTrue(try location.knownManifests().map(\.phpVersion).contains("8.4.24"))
-        // A version with no recorded digest is not installable.
+
         let manifest = try XCTUnwrap(location.knownManifests().first { $0.phpVersion == "8.4.24" })
         XCTAssertFalse(FilePHPManifestLocation.isProviderBackedManifest(manifest), "A version with no verified digest is not a pinned catalog entry.")
     }
-
-    // MARK: - Persistence, cadence, failure and recovery
 
     func testDiscoveryIsPersistedAcrossLocations() throws {
         let shipped = try manifestFixture(version: "8.4.23", cliSHA: "a", fpmSHA: "b")
         let feed = Self.feed(published: ["8.4.23-cli", "8.4.23-fpm", "8.4.24-cli", "8.4.24-fpm"])
         let first = BundledPHPManifestLocation(catalog: PHPManifestCatalog(manifests: [shipped]), stateDirectory: layout.stateDirectoryURL, now: { Self.now }, fetchFeed: { feed })
         try first.checkCatalogNow()
-        // A new location sharing the state directory keeps the discovery, which is
-        // what makes it survive an app restart.
+
         let second = BundledPHPManifestLocation(catalog: PHPManifestCatalog(manifests: [shipped]), stateDirectory: layout.stateDirectoryURL, now: { Self.now }, fetchFeed: { feed })
         XCTAssertEqual(second.discoveredManifests().map(\.phpVersion), ["8.4.24"])
         XCTAssertEqual(second.catalogAvailability(), .current)
@@ -288,10 +277,10 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         let location = BundledPHPManifestLocation(catalog: PHPManifestCatalog(manifests: [shipped]), stateDirectory: layout.stateDirectoryURL, now: { Self.now }, fetchFeed: feedProvider)
         try location.checkCatalogNow()
         XCTAssertEqual(calls.value, 1)
-        // Within the interval an automatic check does not re-request.
+
         try location.refreshCatalogIfNeeded()
         XCTAssertEqual(calls.value, 1, "Automatic checks are throttled to roughly twice daily.")
-        // A manual check always performs the request.
+
         try location.checkCatalogNow()
         XCTAssertEqual(calls.value, 2, "A manual check must actually check.")
     }
@@ -322,12 +311,11 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         failing.set(true)
         clock.advance(13 * 60 * 60)
         XCTAssertThrowsError(try location.checkCatalogNow())
-        // Availability is retained, but no longer claimed as current.
+
         XCTAssertEqual(location.discoveredManifests().map(\.phpVersion), ["8.4.24"], "A network failure must not erase what was last usable.")
         XCTAssertEqual(location.catalogAvailability(), .cached)
         XCTAssertNotNil(location.catalogCheckStatus().1)
 
-        // Recovery needs no restart.
         failing.set(false)
         clock.advance(13 * 60 * 60)
         try location.checkCatalogNow()
@@ -355,10 +343,9 @@ final class PHPProviderDiscoveryTests: XCTestCase {
             return Self.feed(published: ["8.4.23-cli", "8.4.23-fpm"])
         })
         async let first: Void = try Task.detached { try location.checkCatalogNow() }.value
-        // Give the first check time to register as in flight.
+
         while counter.value == 0 { await Task.yield() }
-        // A second manual check while the first is in flight is refused rather
-        // than starting a duplicate request.
+
         do { try location.checkCatalogNow(); XCTFail("A concurrent forced check must not start a duplicate request.") }
         catch { XCTAssertTrue("\(error)".contains("already in progress"), "Unexpected error: \(error)") }
         gate.open()
@@ -366,10 +353,6 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         XCTAssertEqual(counter.value, 1, "Concurrent checks must be deduplicated into a single provider request.")
     }
 
-    // MARK: - Runtime catalog truthfulness
-
-    /// Failed discovery must not look like a confirmed empty catalog, and a
-    /// successful one must be reported as current.
     func testRuntimeCatalogDistinguishesCurrentCachedAndUnconfirmed() throws {
         let shipped = try manifestFixture(version: "8.4.23", cliSHA: String(repeating: "a", count: 64), fpmSHA: String(repeating: "b", count: 64))
         let feed = Self.feed(published: ["8.4.23-cli", "8.4.23-fpm", "8.4.24-cli", "8.4.24-fpm"])
@@ -386,7 +369,7 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         let current = try module.runtimeCatalog()
         XCTAssertEqual(current.catalogAvailability, .current)
         XCTAssertEqual(current.availableVersionsKnown, true)
-        // The discovered version is offered newest first.
+
         XCTAssertEqual(current.availableVersions.first, "8.4.24")
 
         failing.set(true)
@@ -398,9 +381,6 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         XCTAssertNotNil(cached.catalogCheckError)
     }
 
-    // MARK: - Bundled offline activation
-
-    /// First activation must work with no network at all.
     func testBundledRuntimeInstallsWithoutAnyDownload() throws {
         guard let bundled = try? PHPBundledRuntime.bundled() else {
             throw XCTSkip("No bundled PHP runtime in this build.")
@@ -410,16 +390,16 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         XCTAssertEqual(package.version, bundled.phpVersion)
         XCTAssertTrue(FileManager.default.fileExists(atPath: package.cliPath))
         XCTAssertTrue(FileManager.default.fileExists(atPath: package.fpmPath))
-        // It is a real runtime.
+
         let executed = try module.exec(requestedVersion: bundled.phpVersion, workingDirectory: root.path, arguments: ["-r", "echo PHP_VERSION;"])
         XCTAssertEqual(executed.output.trimmingCharacters(in: .whitespacesAndNewlines), bundled.phpVersion)
-        // Bundling alone must not start anything or set a default.
+
         XCTAssertNil(module.defaultVersion())
         XCTAssertEqual(try module.status(requestedVersion: bundled.phpVersion).state, PHPFPMState.stopped)
-        // Notices travel with the package.
+
         let notices = package.packagePath + "/license"
         XCTAssertTrue(FileManager.default.fileExists(atPath: notices + "/" + PHPPackageProvider.phpLicenseComponent + "_LICENSE.txt"), "PHP's own license must be retained with the installed package.")
-        // Settings are usable immediately, before any start.
+
         let configuration = try module.configuration()
         XCTAssertTrue(configuration.versions.contains { $0.version == bundled.phpVersion })
     }
@@ -437,42 +417,36 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         XCTAssertTrue(phpLicense?.text.contains("PHP License") == true)
     }
 
-    // MARK: - Progress measurement
-
-    /// Two archives must contribute to one monotonic total: the byte count and
-    /// percentage never reset when the second archive begins.
     func testTwoArchiveProgressIsMonotonicAndDeterminate() throws {
         let samples = ProgressSamples()
         let tracker = PHPArtifactProgressTracker(artifactCount: 2) { bytes, total, name, index, count in
             samples.append(bytes, total)
         }
         tracker.declareSize(index: 1, bytes: 1_000)
-        // One total is not yet an aggregate total.
+
         XCTAssertNil(samples.snapshot().last?.1, "A partial total must not be presented as the aggregate total.")
         tracker.declareSize(index: 2, bytes: 1_000)
-        // Both sizes are known before transfer, so the bar is determinate at once.
+
         XCTAssertEqual(samples.snapshot().last?.1, 2_000)
         XCTAssertEqual(samples.snapshot().last?.0, 0, "A determinate bar starts at zero, not at an invented fraction.")
         tracker.update(name: "CLI", index: 1, bytes: 400, total: 1_000)
         let first = try XCTUnwrap(samples.snapshot().last)
         XCTAssertEqual(first.0, 400)
         XCTAssertEqual(first.1, 2_000)
-        // The first archive completes; the second begins at its own zero. The
-        // aggregate must continue from where it was, not reset.
+
         tracker.update(name: "CLI", index: 1, bytes: 1_000, total: 1_000)
         tracker.update(name: "FPM", index: 2, bytes: 250, total: 1_000)
         let second = try XCTUnwrap(samples.snapshot().last)
         XCTAssertEqual(second.0, 1_250, "Aggregate transferred bytes must include the completed archive.")
         XCTAssertEqual(second.1, 2_000)
-        // Monotonic across the whole run.
+
         let reported = samples.snapshot().map(\.0)
         XCTAssertEqual(reported, reported.sorted(), "Reported transfer must never move backwards.")
-        // A later, smaller report for the same archive cannot pull the total back.
+
         tracker.update(name: "FPM", index: 2, bytes: 10, total: 1_000)
         XCTAssertEqual(try XCTUnwrap(samples.snapshot().last?.0), 1_250, "A later smaller report must not pull the visible total backwards.")
     }
 
-    /// When a total genuinely cannot be known, no percentage is invented.
     func testUnknownTotalReportsNoPercentage() throws {
         let samples = ProgressSamples()
         let tracker = PHPArtifactProgressTracker(artifactCount: 2) { bytes, total, _, _, _ in samples.append(bytes, total) }
@@ -482,13 +456,12 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         XCTAssertNil(sample.1, "An unknown total must stay unknown rather than be invented.")
     }
 
-    /// Mixed cache and download must be reflected honestly.
     func testCachedArtifactIsReportedWhileTheOtherDownloads() throws {
         let samples = ProgressSamples()
         let tracker = PHPArtifactProgressTracker(artifactCount: 2) { bytes, total, _, _, _ in samples.append(bytes, total) }
         tracker.declareSize(index: 1, bytes: 800)
         tracker.declareSize(index: 2, bytes: 800)
-        // The CLI is reused from verified cache; it contributes its full size.
+
         tracker.update(name: "CLI", index: 1, bytes: 800, total: 800)
         tracker.update(name: "FPM", index: 2, bytes: 100, total: 800)
         let sample = try XCTUnwrap(samples.snapshot().last)
@@ -496,10 +469,6 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         XCTAssertEqual(sample.1, 1_600)
     }
 
-    // MARK: - Update source identity
-
-    /// An explicitly named runtime must be validated, never silently replaced by a
-    /// different one. Each rejection names the actual problem.
     func testExplicitUpdateSourceIsValidatedRatherThanSubstituted() throws {
         let cache = ProviderArtifactCache.shared
         guard cache.hasPublishedFeed,
@@ -520,13 +489,12 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         try seedInstalledPackage(module: module, manifest: otherFamily)
         let installedBefore = Set(module.installedVersions().map(\.version))
 
-        // Not installed at all.
         assertInvalidSource(module, version: newer.phpVersion, source: "8.9.9", containing: "not installed", installedBefore: installedBefore)
-        // Wrong family.
+
         assertInvalidSource(module, version: newer.phpVersion, source: otherFamily.phpVersion, containing: "not an earlier patch", installedBefore: installedBefore)
-        // The target itself: nothing to update.
+
         assertInvalidSource(module, version: newer.phpVersion, source: newer.phpVersion, containing: "already the requested version", installedBefore: installedBefore)
-        // A newer patch is not an update source for an older target.
+
         assertInvalidSource(module, version: older.phpVersion, source: newer.phpVersion, containing: "not older than", installedBefore: installedBefore)
     }
 
@@ -537,13 +505,11 @@ final class PHPProviderDiscoveryTests: XCTestCase {
             }
             XCTAssertTrue(reason.contains(fragment), "Unexpected reason: \(reason)", file: file, line: line)
         }
-        // No runtime was replaced and nothing was installed on the way out.
+
         XCTAssertEqual(Set(module.installedVersions().map(\.version)), installedBefore,
                        "A rejected update source must not change any installed runtime.", file: file, line: line)
     }
 
-    /// Place an already-installed package from the provider cache's real binaries,
-    /// so package validation succeeds exactly as it would in production.
     private func seedInstalledPackage(module: PHPModule, manifest: PHPManifest) throws {
         let staged = try ProviderArtifactCache.shared.stagedExecutables(version: manifest.phpVersion)
         let directory = module.packageDirectoryURL(forTesting: manifest.phpVersion)
@@ -562,10 +528,6 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         try JSONEncoder().encode(package).write(to: directory.appendingPathComponent(".vaelen-package.json"))
     }
 
-    // MARK: - Progress handover
-
-    /// Announcing the second archive must not reset the aggregate measurement the
-    /// first archive already contributed.
     func testAnnouncingTheNextArchivePreservesTheAggregateMeasurement() throws {
         let samples = ProgressSamples()
         let tracker = PHPArtifactProgressTracker(artifactCount: 2) { bytes, total, _, _, _ in samples.append(bytes, total) }
@@ -574,57 +536,80 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         tracker.update(name: "CLI", index: 1, bytes: 1_000, total: 1_000)
         let completed = try XCTUnwrap(samples.snapshot().last)
         XCTAssertEqual(completed.0, 1_000)
-        // Starting the second archive must not publish a bare zero.
+
         tracker.announce(name: "FPM", index: 2)
         let announced = try XCTUnwrap(samples.snapshot().last)
         XCTAssertEqual(announced.0, 1_000, "The first archive's completed bytes must survive the handover.")
         XCTAssertEqual(announced.1, 2_000)
-        // The visible series is monotonic across the whole operation.
+
         let reported = samples.snapshot().map(\.0)
         XCTAssertEqual(reported, reported.sorted(), "A bare zero would make the visible transfer jump backwards.")
     }
 
-    // MARK: - Discovered package reuse
-
-    /// A version a provider check discovered must install on first download, then
-    /// reuse its verified cache and re-verify against the recorded digest. The
-    /// recorded digest is a local integrity record, not provider authentication,
-    /// and is labelled as such.
     func testDiscoveredVersionReusesItsRecordedDigestOnReinstall() throws {
-        let cache = ProviderArtifactCache.shared
-        let version = "8.4.24"
-        // Discovered, not review-pinned, and carrying no digest yet.
-        let manifest = try cache.manifest(version: version)
-        let discovered = manifest.replacingVersion(version, artifacts: [
-            "cli": PHPArtifact(file: manifest.artifacts["cli"]!.file, url: manifest.artifacts["cli"]!.url, sha256: ""),
-            "fpm": PHPArtifact(file: manifest.artifacts["fpm"]!.file, url: manifest.artifacts["fpm"]!.url, sha256: ""),
-        ], verification: PHPVerification(algorithm: "sha256", authenticity: PHPPackageProvider.authenticity, digestPinnedByReview: false))
+        let version = "8.5.9"
+        let baselineVersion = "8.5.8"
+        let fixtureRoot = root.appendingPathComponent("provider-artifacts-\(UUID().uuidString)", isDirectory: true)
+        let artifactDirectory = fixtureRoot.appendingPathComponent("artifacts", isDirectory: true)
+        try FileManager.default.createDirectory(at: artifactDirectory, withIntermediateDirectories: true)
+        guard let bundledRuntime = Bundle.module.resourceURL?.appendingPathComponent("PHPBundledRuntime", isDirectory: true),
+              FileManager.default.isExecutableFile(atPath: bundledRuntime.appendingPathComponent("php").path),
+              FileManager.default.isExecutableFile(atPath: bundledRuntime.appendingPathComponent("php-fpm").path) else {
+            throw XCTSkip("The bundled PHP runtime fixture is unavailable in this build.")
+        }
+        var fixtureArtifacts: [String: URL] = [:]
+        for (kind, executable) in [("cli", "php"), ("fpm", "php-fpm")] {
+            let archive = artifactDirectory.appendingPathComponent(PHPPackageProvider.artifactFile(version: version, kind: kind))
+            let tar = Process()
+            tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+            tar.arguments = ["-czf", archive.path, "-C", bundledRuntime.path, executable]
+            try tar.run()
+            tar.waitUntilExit()
+            XCTAssertEqual(tar.terminationStatus, 0, "The local \(kind) archive fixture must be created.")
+            fixtureArtifacts[archive.lastPathComponent] = archive
+        }
+        let artifacts = fixtureArtifacts
+        let baseline = manifestFixture(version: baselineVersion, cliSHA: String(repeating: "a", count: 64), fpmSHA: String(repeating: "b", count: 64))
+        let feed = Self.feed(published: ["8.5.8-cli", "8.5.8-fpm", "8.5.9-cli", "8.5.9-fpm"])
+        let location = BundledPHPManifestLocation(
+            catalog: PHPManifestCatalog(manifests: [baseline]),
+            stateDirectory: fixtureRoot.appendingPathComponent("catalog-state", isDirectory: true),
+            now: { Self.now },
+            fetchFeed: { feed },
+            fetchLegacyFeed: { Self.feed(published: []) }
+        )
+        try location.checkCatalogNow()
+        let discovered = try XCTUnwrap(location.discoveredManifests().first { $0.phpVersion == version })
         XCTAssertFalse(discovered.verification.isPinnedByReview)
+        XCTAssertEqual(discovered.artifacts["cli"]?.sha256, "")
+        XCTAssertEqual(discovered.artifacts["fpm"]?.sha256, "")
 
-        let directory = URL(fileURLWithPath: "/private/var/tmp/vaelen-discovered-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let moduleLayout = VaelenFilesystemLayout(rootURL: directory.appendingPathComponent("support", isDirectory: true), logsDirectoryURL: directory.appendingPathComponent("logs", isDirectory: true))
-        let module = PHPModule(layout: moduleLayout, location: PHPProviderManifestLocation(
-            box: .init(PHPManifestCatalog(manifests: [discovered])),
-            stateDirectory: moduleLayout.stateDirectoryURL,
-            artifactBase: try cache.flatDirectory()
-        ), includesBundledCatalog: false)
-
+        let moduleLayout = VaelenFilesystemLayout(rootURL: fixtureRoot.appendingPathComponent("support", isDirectory: true), logsDirectoryURL: fixtureRoot.appendingPathComponent("logs", isDirectory: true))
+        let module = PHPModule(layout: moduleLayout, location: location, includesBundledCatalog: false, artifactTransfer: { source, destination, _ in
+            guard let fixture = artifacts[source.lastPathComponent] else { throw PHPModuleError.invalidManifest("Missing local artifact fixture.") }
+            try FileManager.default.copyItem(at: fixture, to: destination)
+        })
+        let cliArchive = try XCTUnwrap(artifacts[PHPPackageProvider.artifactFile(version: version, kind: "cli")])
+        let fpmArchive = try XCTUnwrap(artifacts[PHPPackageProvider.artifactFile(version: version, kind: "fpm")])
+        let expectedCLISHA = Self.sha256(try Data(contentsOf: cliArchive))
+        let expectedFPMSHA = Self.sha256(try Data(contentsOf: fpmArchive))
         let installed = try module.install(requestedVersion: version)
-        // The digest of the bytes actually received is recorded, never invented.
-        XCTAssertEqual(installed.cliSHA256.count, 64)
-        XCTAssertEqual(installed.fpmSHA256.count, 64)
-        XCTAssertNotEqual(installed.cliSHA256, String(repeating: "0", count: 64))
+        XCTAssertEqual(installed.cliSHA256, expectedCLISHA, "The package records the digest of received CLI archive bytes.")
+        XCTAssertEqual(installed.fpmSHA256, expectedFPMSHA, "The package records the digest of received FPM archive bytes.")
+        let persisted = try XCTUnwrap(location.discoveredManifests().first { $0.phpVersion == version })
+        XCTAssertEqual(persisted.artifacts["cli"]?.sha256, expectedCLISHA)
+        XCTAssertEqual(persisted.artifacts["fpm"]?.sha256, expectedFPMSHA)
 
-        // Removal then reinstall must verify the recorded digest rather than
-        // skipping verification, and must reuse the verified cache.
         try module.remove(requestedVersion: version)
         let reinstalled = try module.install(requestedVersion: version)
         XCTAssertEqual(reinstalled.cliSHA256, installed.cliSHA256, "Reinstall must match the recorded integrity record.")
         XCTAssertEqual(reinstalled.fpmSHA256, installed.fpmSHA256)
+        XCTAssertEqual(module.operationState()?.usingVerifiedCachedDownloads, true, "Reinstall must reuse both verified local archive bytes.")
     }
 
-    // MARK: - Support
+    private static func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
 
     static let now = Date(timeIntervalSince1970: 2_100_000_000)
 
@@ -647,7 +632,6 @@ final class PHPProviderDiscoveryTests: XCTestCase {
     }
 }
 
-/// A catalog that never checks the provider, for tests that supply their own.
 struct StaticCatalogLocation: PHPManifestLocation {
     let catalog: PHPManifestCatalog
     func manifests() throws -> [PHPManifest] { catalog.manifests }
@@ -675,8 +659,6 @@ private final class Toggle: @unchecked Sendable {
     func set(_ newValue: Bool) { lock.lock(); value = newValue; lock.unlock() }
 }
 
-/// Blocks a provider stub until the test releases it, so an in-flight check is
-/// observable deterministically.
 private final class Gate: @unchecked Sendable {
     private let lock = NSLock()
     private var isOpen = false

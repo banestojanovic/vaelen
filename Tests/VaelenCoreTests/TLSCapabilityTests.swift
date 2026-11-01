@@ -62,6 +62,8 @@ final class TLSCapabilityTests: XCTestCase {
             try store.execute("DROP TABLE project_service_claims")
             try store.execute("DROP TABLE manual_service_claims")
             try store.execute("DROP TABLE service_instances")
+            try store.execute("DROP TABLE valkey_project_rebinds")
+            try store.execute("DROP TABLE valkey_update_operations")
             try store.execute("PRAGMA user_version = 5")
         }
         return database
@@ -280,7 +282,7 @@ final class TLSCapabilityTests: XCTestCase {
         let (capability, store, keychain, root) = try makeCapability(fake: fake)
         defer { try? keychain.removeCAKey(); try? FileManager.default.removeItem(at: root) }
         _ = try await capability.install()
-        fake.trusted = true // external success, before provenance persistence
+        fake.trusted = true
         let restarted = TLSCapability(layout: VaelenFilesystemLayout(rootURL: root), store: store, keychain: keychain, trustBoundary: fake)
         let restartedStatus = await restarted.status()
         XCTAssertEqual(restartedStatus.trustProvenance, TLSTrustProvenance.none)
@@ -289,7 +291,7 @@ final class TLSCapabilityTests: XCTestCase {
 
         fake.trusted = false
         _ = try await capability.trustLocalCA()
-        fake.trusted = false // removal success, before provenance clear
+        fake.trusted = false
         let restartedAfterRemoval = TLSCapability(layout: VaelenFilesystemLayout(rootURL: root), store: store, keychain: keychain, trustBoundary: fake)
         _ = try await restartedAfterRemoval.removeLocalCATrust()
         XCTAssertEqual(try store.tlsRecord()?.trustProvenance, TLSDurableTrustProvenance.none)

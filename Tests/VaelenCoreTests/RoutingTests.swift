@@ -91,14 +91,15 @@ final class RoutingTests: XCTestCase {
             let store = try SQLiteStateStore(databaseURL: database)
             let repository = RouteIntentRepository(store: store)
             for intent in priorRoutes { try repository.upsert(intent) }
-            // Emulate the durable v6 pre-migration state while leaving every
-            // existing project, route, target, association, and TLS value intact.
+
             try store.execute("DROP TABLE park_route_ownership")
             try store.execute("ALTER TABLE projects DROP COLUMN php_override_version")
             try store.execute("ALTER TABLE projects DROP COLUMN node_override_version")
             try store.execute("DROP TABLE project_service_claims")
             try store.execute("DROP TABLE manual_service_claims")
             try store.execute("DROP TABLE service_instances")
+            try store.execute("DROP TABLE valkey_project_rebinds")
+            try store.execute("DROP TABLE valkey_update_operations")
             try store.execute("PRAGMA user_version = 6")
         }
 
@@ -192,6 +193,8 @@ final class RoutingTests: XCTestCase {
             try store.execute("DROP TABLE project_service_claims")
             try store.execute("DROP TABLE manual_service_claims")
             try store.execute("DROP TABLE service_instances")
+            try store.execute("DROP TABLE valkey_project_rebinds")
+            try store.execute("DROP TABLE valkey_update_operations")
             try store.execute("PRAGMA user_version = 4")
         }
         let reopened = try SQLiteStateStore(databaseURL: database)

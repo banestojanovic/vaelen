@@ -9,7 +9,7 @@ public enum SQLiteStateError: Error, Equatable, Sendable {
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 public final class SQLiteStateStore: @unchecked Sendable {
-    public static let schemaVersion = 10
+    public static let schemaVersion = 13
     private var database: OpaquePointer?
     internal var databasePointer: OpaquePointer? { database }
 
@@ -89,10 +89,12 @@ public final class SQLiteStateStore: @unchecked Sendable {
     }
 
     private func initialize() throws {
+        let version = try pragmaVersion()
+        if version > Self.schemaVersion { throw SQLiteStateError.unsupportedSchema(version) }
+        let toggleForeignKeys = version == 10 || version == 11
+        if toggleForeignKeys { try execute("PRAGMA foreign_keys = OFF") }
         try execute("BEGIN IMMEDIATE")
         do {
-            let version = try pragmaVersion()
-            if version > Self.schemaVersion { throw SQLiteStateError.unsupportedSchema(version) }
             if version == 0 {
                 try execute("CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, custom_name TEXT NULL, canonical_path TEXT NOT NULL UNIQUE, registration_kind TEXT NOT NULL CHECK (registration_kind = 'linked'))")
                 try execute("CREATE TABLE IF NOT EXISTS parked_paths (id TEXT PRIMARY KEY NOT NULL, canonical_path TEXT NOT NULL UNIQUE)")
@@ -139,11 +141,32 @@ public final class SQLiteStateStore: @unchecked Sendable {
                 try execute("PRAGMA user_version = 9")
             }
             if version <= 9 {
-                try execute("CREATE TABLE valkey_update_operations (operation_id TEXT PRIMARY KEY NOT NULL, source_name TEXT NOT NULL, target_name TEXT NOT NULL, phase TEXT NOT NULL CHECK (phase IN ('prepared','backupReady','targetCreated','dataCopied','targetStarted','verified','failed','recoveryRequired')), payload BLOB NOT NULL, CHECK (source_name <> target_name))")
+                try execute("CREATE TABLE valkey_update_operations (operation_id TEXT PRIMARY KEY NOT NULL, source_name TEXT NOT NULL, target_name TEXT NOT NULL, phase TEXT NOT NULL CHECK (phase IN ('prepared','backupReady','targetCreated','dataCopied','targetStarted','verified','failed','recoveryRequired','abandoned')), payload BLOB NOT NULL, CHECK (source_name <> target_name))")
                 try execute("PRAGMA user_version = 10")
             }
+            if version <= 10 {
+                try execute("CREATE TABLE valkey_project_rebinds (rebind_id TEXT PRIMARY KEY NOT NULL, operation_id TEXT NOT NULL REFERENCES valkey_update_operations(operation_id), project_id TEXT NOT NULL REFERENCES projects(id), project_root TEXT NOT NULL, manifest_path TEXT NOT NULL, alias TEXT NOT NULL, source_name TEXT NOT NULL, target_name TEXT NOT NULL, source_version TEXT NOT NULL, target_version TEXT NOT NULL, original_sha256 TEXT NOT NULL, updated_sha256 TEXT NOT NULL, phase TEXT NOT NULL CHECK (phase IN ('prepared','manifestWritten','recoveryRequired','completed','abandoned')), failure TEXT NULL, CHECK (source_name <> target_name))")
+                try execute("CREATE UNIQUE INDEX valkey_project_rebind_pending_alias ON valkey_project_rebinds(project_id, alias) WHERE phase NOT IN ('completed','abandoned')")
+                try execute("PRAGMA user_version = 11")
+            }
+            if version == 10 || version == 11 {
+                try execute("CREATE TABLE valkey_update_operations_new (operation_id TEXT PRIMARY KEY NOT NULL, source_name TEXT NOT NULL, target_name TEXT NOT NULL, phase TEXT NOT NULL CHECK (phase IN ('prepared','backupReady','targetCreated','dataCopied','targetStarted','verified','failed','recoveryRequired','abandoned')), payload BLOB NOT NULL, CHECK (source_name <> target_name))")
+                try execute("INSERT INTO valkey_update_operations_new SELECT operation_id,source_name,target_name,phase,payload FROM valkey_update_operations")
+                try execute("DROP TABLE valkey_update_operations")
+                try execute("ALTER TABLE valkey_update_operations_new RENAME TO valkey_update_operations")
+            }
+            if version <= 11 { try execute("PRAGMA user_version = 12") }
+            if version <= 12 {
+                try execute("CREATE TABLE IF NOT EXISTS valkey_rdb_recovery_operations (operation_id TEXT PRIMARY KEY NOT NULL, source_name TEXT NOT NULL, target_name TEXT NOT NULL, phase TEXT NOT NULL CHECK (phase IN ('prepared','targetCreated','rdbCopied','targetStarted','conversionRequested','verified','recoveryRequired','abandoned')), payload BLOB NOT NULL, CHECK (source_name <> target_name))")
+                try execute("PRAGMA user_version = 13")
+            }
             try execute("COMMIT")
-        } catch { try? execute("ROLLBACK"); throw error }
+        } catch {
+            try? execute("ROLLBACK")
+            if toggleForeignKeys { try? execute("PRAGMA foreign_keys = ON") }
+            throw error
+        }
+        if toggleForeignKeys { try execute("PRAGMA foreign_keys = ON") }
     }
 
     internal func pragmaVersion() throws -> Int {
