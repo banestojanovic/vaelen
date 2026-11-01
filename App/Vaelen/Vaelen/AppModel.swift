@@ -1470,6 +1470,19 @@ final class AppModel {
         NSWorkspace.shared.open(URL(fileURLWithPath: project.path, isDirectory: true))
     }
 
+    func openProjectTerminal(_ project: ProjectWire) {
+        guard canOpenProjectFolder(project) else {
+            serviceError = "Project folder is unavailable at \(project.path)."
+            return
+        }
+        do {
+            try TerminalCommandLauncher.openShell(workingDirectory: URL(fileURLWithPath: project.path, isDirectory: true))
+            serviceError = nil
+        } catch {
+            serviceError = "Could not open Terminal at the project root: \(error.localizedDescription)"
+        }
+    }
+
     func openProjectInEditor(_ project: ProjectWire) {
         guard canOpenProjectFolder(project) else {
             serviceError = "Project folder is unavailable at \(project.path)."

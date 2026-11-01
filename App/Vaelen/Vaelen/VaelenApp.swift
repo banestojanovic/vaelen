@@ -1670,6 +1670,7 @@ private struct ProjectSelectedDetail: View {
                             } label: { Label("Open Site", systemImage: "safari") }
                         }
                         Button("Open in Editor", systemImage: "curlybraces") { model.openProjectInEditor(project) }.disabled(!model.canOpenProjectFolder(project))
+                        Button("Open Terminal", systemImage: "terminal") { model.openProjectTerminal(project) }.disabled(!model.canOpenProjectFolder(project))
                         Button("Edit .env", systemImage: "doc.text") { showEnvironmentFileEditor = true }
                             .disabled(!model.canOpenProjectFolder(project) || project.registration != ProjectRegistrationKind.linked.rawValue)
                         if let report {
@@ -2343,6 +2344,8 @@ private struct ExplicitProjectRow: View {
                     Button("Open Folder", systemImage: "folder") { model.openProjectFolder(project) }
                         .disabled(!model.canOpenProjectFolder(project))
                     Button("Open in Editor", systemImage: "curlybraces") { model.openProjectInEditor(project) }
+                        .disabled(!model.canOpenProjectFolder(project))
+                    Button("Open Terminal", systemImage: "terminal") { model.openProjectTerminal(project) }
                         .disabled(!model.canOpenProjectFolder(project))
                     if let report {
                         let action = model.tablePlusAction(report)

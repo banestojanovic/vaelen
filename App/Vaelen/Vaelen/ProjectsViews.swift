@@ -410,6 +410,16 @@ struct ProjectCard: View {
                     .accessibilityLabel("Open in Editor")
                     .disabled(!model.canOpenProjectFolder(project))
                 Button {
+                    model.openProjectTerminal(project)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "terminal")
+                        Text("Open Terminal")
+                    }
+                }
+                    .accessibilityLabel("Open Terminal")
+                    .disabled(!model.canOpenProjectFolder(project))
+                Button {
                     model.copyProjectPath(project)
                 } label: {
                     HStack(spacing: 3) {
