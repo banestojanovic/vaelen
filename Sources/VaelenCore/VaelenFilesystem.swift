@@ -46,6 +46,12 @@ public struct VaelenFilesystemLayout: Sendable {
     public var caddyPackagesDirectoryURL: URL { packagesDirectoryURL.appendingPathComponent("caddy", isDirectory: true) }
     public var mysqlPackagesDirectoryURL: URL { packagesDirectoryURL.appendingPathComponent("mysql", isDirectory: true) }
     public var mailpitPackagesDirectoryURL: URL { packagesDirectoryURL.appendingPathComponent("mailpit", isDirectory: true) }
+    public var meilisearchPackagesDirectoryURL: URL { packagesDirectoryURL.appendingPathComponent("meilisearch", isDirectory: true) }
+    public var typesensePackagesDirectoryURL: URL { packagesDirectoryURL.appendingPathComponent("typesense", isDirectory: true) }
+    public var mongoDBPackagesDirectoryURL: URL { packagesDirectoryURL.appendingPathComponent("mongodb", isDirectory: true) }
+    public var mariaDBPackagesDirectoryURL: URL { packagesDirectoryURL.appendingPathComponent("mariadb", isDirectory: true) }
+    public var minioPackagesDirectoryURL: URL { packagesDirectoryURL.appendingPathComponent("minio", isDirectory: true) }
+    public var minioSourcesDirectoryURL: URL { rootURL.appendingPathComponent("sources/minio", isDirectory: true) }
     public var postgresqlPackagesDirectoryURL: URL { packagesDirectoryURL.appendingPathComponent("postgresql", isDirectory: true) }
     public var valkeyPackagesDirectoryURL: URL { packagesDirectoryURL.appendingPathComponent("valkey", isDirectory: true) }
     public var instancesDirectoryURL: URL { rootURL.appendingPathComponent("instances", isDirectory: true) }
@@ -55,6 +61,11 @@ public struct VaelenFilesystemLayout: Sendable {
     public var postgresqlInstancesDirectoryURL: URL { instancesDirectoryURL.appendingPathComponent("postgresql", isDirectory: true) }
     public var valkeyInstancesDirectoryURL: URL { instancesDirectoryURL.appendingPathComponent("valkey", isDirectory: true) }
     public var mailpitInstancesDirectoryURL: URL { instancesDirectoryURL.appendingPathComponent("mailpit", isDirectory: true) }
+    public var meilisearchInstancesDirectoryURL: URL { instancesDirectoryURL.appendingPathComponent("meilisearch", isDirectory: true) }
+    public var typesenseInstancesDirectoryURL: URL { instancesDirectoryURL.appendingPathComponent("typesense", isDirectory: true) }
+    public var mongoDBInstancesDirectoryURL: URL { instancesDirectoryURL.appendingPathComponent("mongodb", isDirectory: true) }
+    public var mariaDBInstancesDirectoryURL: URL { instancesDirectoryURL.appendingPathComponent("mariadb", isDirectory: true) }
+    public var minioInstancesDirectoryURL: URL { instancesDirectoryURL.appendingPathComponent("minio", isDirectory: true) }
     public var configurationDirectoryURL: URL { rootURL.appendingPathComponent("config", isDirectory: true) }
     public var routingConfigurationDirectoryURL: URL { configurationDirectoryURL.appendingPathComponent("routing", isDirectory: true) }
     public var routingRuntimeDirectoryURL: URL { rootURL.appendingPathComponent("runtime/routing", isDirectory: true) }
@@ -120,6 +131,7 @@ public struct CanonicalPathService: @unchecked Sendable {
     public func canonicalize(_ url: URL) -> CanonicalPath {
         let absolute = url.isFileURL ? url.absoluteURL : URL(fileURLWithPath: url.path)
         let standardized = absolute.standardizedFileURL
+
         // Resolving only existing paths avoids inventing a target for a missing registration.
         let result = fileManager.fileExists(atPath: standardized.path)
             ? standardized.resolvingSymlinksInPath().standardizedFileURL

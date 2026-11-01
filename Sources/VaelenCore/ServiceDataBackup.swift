@@ -146,6 +146,10 @@ public enum ServiceDataBackupStore {
     }
 
     public static func restoreData(from bundle: URL, to staging: URL, expectedEngine: String, expectedInstance: String, expectedPackage: String) throws -> ServiceDataBackupInspection {
+        try restoreData(from: bundle, to: staging, expectedEngine: expectedEngine, expectedInstance: expectedInstance, expectedPackage: expectedPackage, onFileCreated: nil)
+    }
+
+    static func restoreData(from bundle: URL, to staging: URL, expectedEngine: String, expectedInstance: String, expectedPackage: String, onFileCreated: ((URL) -> Void)?) throws -> ServiceDataBackupInspection {
         let inspection = try verify(bundle)
         let manifest = inspection.manifest
         let bundleDataPath = bundle.appendingPathComponent("data", isDirectory: true)
@@ -165,7 +169,7 @@ public enum ServiceDataBackupStore {
             for file in manifest.files {
                 let target = staging.appendingPathComponent(file.path)
                 try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-                _ = try copyAndHash(from: bundle.appendingPathComponent("data/\(file.path)"), to: target)
+                _ = try copyAndHash(from: bundle.appendingPathComponent("data/\(file.path)"), to: target, onFileCreated: onFileCreated)
                 try manager.setAttributes([.posixPermissions: NSNumber(value: file.permissions)], ofItemAtPath: target.path)
             }
             for directory in manifest.directories.sorted(by: { $0.path.split(separator: "/").count > $1.path.split(separator: "/").count }) {
@@ -196,6 +200,25 @@ public enum ServiceDataBackupStore {
             }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func digestFile(_ file: URL) throws -> String {
+        try hashFile(file).1
+    }
+
+    public static func copyFile(from source: URL, to destination: URL) throws -> String {
+        _ = try fileInfo(source)
+        _ = try fileInfo(destination.deletingLastPathComponent())
+        let digest = try copyAndHash(from: source, to: destination).1
+        let output = try FileHandle(forWritingTo: destination)
+        try output.synchronize()
+        try output.close()
+        let directoryDescriptor = open(destination.deletingLastPathComponent().path, O_RDONLY)
+        guard directoryDescriptor >= 0 else { throw ServiceDataBackupError.invalidPath(destination.deletingLastPathComponent().path) }
+        let syncResult = fsync(directoryDescriptor)
+        close(directoryDescriptor)
+        guard syncResult == 0 else { throw ServiceDataBackupError.invalidPath(destination.deletingLastPathComponent().path) }
+        return digest
     }
 
     private struct Entry { let path: String; let isDirectory: Bool; let permissions: UInt16 }

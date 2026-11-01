@@ -45,6 +45,8 @@ Done: Step 6 adds a Workspace wizard for Composer-managed Laravel projects. The 
 
 Done: PHP provider metadata reads now honor the request timeout even if URLSession never invokes its completion handler; timeout cancels the task and session. The focused `PHPProviderDiscoveryTests.testProviderMetadataFetchTimesOutWhenSessionNeverCompletes` and full `Scripts/test.sh --skip-update --disable-automatic-resolution` suite pass. Commit: `fix(php): bound provider metadata fetch` (current HEAD).
 
+Done: The pending Services and Cloudflare sharing integration is reconciled in the current staged feature slice. `Scripts/test.sh --skip-update --disable-automatic-resolution` passes on the exact staged snapshot. The five local service modules, Services inventory, Cloudflare Quick Tunnel Core/UI flow, IPC wiring, tests, and verification recipes are now ready for the feature commit.
+
 Next: Reconcile the remaining pre-existing changes into intended feature-sized commits, then establish a clean buildable checkout and full-suite result before starting the separate public-beta readiness task. No additional roadmap feature is scheduled; branch workspaces with database copy remain conditional on a request.
 
 ## Cautions

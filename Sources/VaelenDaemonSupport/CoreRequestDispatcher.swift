@@ -106,8 +106,19 @@ public actor CoreRequestDispatcher {
     private let php: PHPModule?
     private let node: NodePackageManager
     private var nodeInstallInFlight = false
+    private var minioInstallInFlight = false
+    private var typesenseInstallInFlight = false
+    private var mongoDBInstallInFlight = false
+    private var cloudflareTunnelStartInFlight = false
+    private var cloudflareTunnelStopInFlight = false
     private let mysql: MySQLModule?
     private let mailpit: MailpitModule?
+    private let meilisearch: MeilisearchModule?
+    private let mariaDB: MariaDBModule?
+    private let minio: MinIOModule?
+    private let typesense: TypesenseModule?
+    private let mongoDB: MongoDBModule?
+    private let cloudflareTunnel: CloudflareTunnelModule?
     private let router: any Router
     private let routeRepository: RouteIntentRepository?
     private let localProxyRepository: LocalProxyRepository?
@@ -152,9 +163,9 @@ public actor CoreRequestDispatcher {
     private let logger = Logger(subsystem: "dev.vaelen.daemon", category: "registry")
     private let standardPortsLogger = Logger(subsystem: "dev.vaelen.daemon", category: "standard-ports")
 
-    public init(runtime: CoreRuntime, registry: ProjectRegistry, php: PHPModule? = nil, node: NodePackageManager = .init(), mysql: MySQLModule? = nil, mailpit: MailpitModule? = nil, postgresql: PostgreSQLServiceModule? = nil, valkey: ValkeyServiceModule? = nil, router: any Router = InMemoryRouter(), routeRepository: RouteIntentRepository? = nil, localProxyRepository: LocalProxyRepository? = nil, dns: DNSCapability = DNSCapability(), tls: TLSCapability = TLSCapability(), ports: StandardPortsCapability = StandardPortsCapability(), serviceIntents: ServiceIntentStore? = nil, serviceInstances: ServiceInstanceRepository? = nil, logs: CoreLogCatalog = CoreLogCatalog(layout: VaelenFilesystemLayout())) throws {
+    public init(runtime: CoreRuntime, registry: ProjectRegistry, php: PHPModule? = nil, node: NodePackageManager = .init(), mysql: MySQLModule? = nil, mailpit: MailpitModule? = nil, meilisearch: MeilisearchModule? = nil, mariaDB: MariaDBModule? = nil, minio: MinIOModule? = nil, typesense: TypesenseModule? = nil, mongoDB: MongoDBModule? = nil, cloudflareTunnel: CloudflareTunnelModule? = nil, postgresql: PostgreSQLServiceModule? = nil, valkey: ValkeyServiceModule? = nil, router: any Router = InMemoryRouter(), routeRepository: RouteIntentRepository? = nil, localProxyRepository: LocalProxyRepository? = nil, dns: DNSCapability = DNSCapability(), tls: TLSCapability = TLSCapability(), ports: StandardPortsCapability = StandardPortsCapability(), serviceIntents: ServiceIntentStore? = nil, serviceInstances: ServiceInstanceRepository? = nil, logs: CoreLogCatalog = CoreLogCatalog(layout: VaelenFilesystemLayout())) throws {
         self.node = node
-        self.runtime = runtime; self.registry = registry; self.php = php; self.mysql = mysql; self.mailpit = mailpit; self.postgresql = postgresql; self.valkey = valkey; self.router = router; self.routeRepository = routeRepository; self.localProxyRepository = localProxyRepository; self.dns = dns; self.tls = tls; self.ports = ports; self.logs = logs; self.serviceIntents = serviceIntents ?? ServiceIntentStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-service-intents-\(UUID().uuidString).json")); self.serviceInstances = serviceInstances
+        self.runtime = runtime; self.registry = registry; self.php = php; self.mysql = mysql; self.mailpit = mailpit; self.meilisearch = meilisearch; self.mariaDB = mariaDB; self.minio = minio; self.typesense = typesense; self.mongoDB = mongoDB; self.cloudflareTunnel = cloudflareTunnel; self.postgresql = postgresql; self.valkey = valkey; self.router = router; self.routeRepository = routeRepository; self.localProxyRepository = localProxyRepository; self.dns = dns; self.tls = tls; self.ports = ports; self.logs = logs; self.serviceIntents = serviceIntents ?? ServiceIntentStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-service-intents-\(UUID().uuidString).json")); self.serviceInstances = serviceInstances
         self.projectServiceBindings = ProjectServiceBindings(repository: serviceInstances, mysql: mysql, postgresql: postgresql, valkey: valkey, mailpit: mailpit)
         var persistedRoutes = try routeRepository?.all() ?? []
         if let localProxyRepository {
@@ -692,6 +703,107 @@ public actor CoreRequestDispatcher {
                 let module = try mailpitModule(); try serviceIntents.set("mailpit", enabled: false); return (.init(id: request.id, result: .mailpitStatus(.init(mailpit: try module.stop()))), true)
             case .mailpitStatus:
                 let module = try mailpitModule(); return (.init(id: request.id, result: .mailpitStatus(.init(mailpit: module.status()))), true)
+            case .meilisearchInstall:
+                let module = try meilisearchModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "Meilisearch version is required.") }(); _ = try module.install(requestedVersion: params.version); return (.init(id: request.id, result: .meilisearchStatus(.init(meilisearch: module.status()))), true)
+            case .meilisearchRemove:
+                let module = try meilisearchModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "Meilisearch version is required.") }()
+                guard module.installedVersions().contains(where: { $0.version == params.version }) else { throw IPCErrorPayload(code: .invalidRequest, message: "Core could not verify ownership of Meilisearch \(params.version); no service or files were changed.") }
+                _ = try module.stop()
+                _ = try module.remove(requestedVersion: params.version)
+                return (.init(id: request.id, result: .meilisearchStatus(.init(meilisearch: module.status()))), true)
+            case .meilisearchStart:
+                let module = try meilisearchModule(); return (.init(id: request.id, result: .meilisearchStatus(.init(meilisearch: try module.start()))), true)
+            case .meilisearchStop:
+                let module = try meilisearchModule(); return (.init(id: request.id, result: .meilisearchStatus(.init(meilisearch: try module.stop()))), true)
+            case .meilisearchStatus:
+                let module = try meilisearchModule(); return (.init(id: request.id, result: .meilisearchStatus(.init(meilisearch: module.status()))), true)
+            case .mariaDBInstall:
+                let module = try mariaDBModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "MariaDB version is required.") }(); _ = try module.install(requestedVersion: params.version); return (.init(id: request.id, result: .mariaDBStatus(.init(mariadb: module.status()))), true)
+            case .mariaDBRemove:
+                let module = try mariaDBModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "MariaDB version is required.") }()
+                guard module.installedVersions().contains(where: { $0.version == params.version }) else { throw IPCErrorPayload(code: .invalidRequest, message: "Core could not verify ownership of MariaDB \(params.version); no service or files were changed.") }
+                _ = try module.stop(); _ = try module.remove(requestedVersion: params.version)
+                return (.init(id: request.id, result: .mariaDBStatus(.init(mariadb: module.status()))), true)
+            case .mariaDBStart:
+                let module = try mariaDBModule(); return (.init(id: request.id, result: .mariaDBStatus(.init(mariadb: try module.start()))), true)
+            case .mariaDBStop:
+                let module = try mariaDBModule(); return (.init(id: request.id, result: .mariaDBStatus(.init(mariadb: try module.stop()))), true)
+            case .mariaDBStatus:
+                let module = try mariaDBModule(); return (.init(id: request.id, result: .mariaDBStatus(.init(mariadb: module.status()))), true)
+            case .minioInstall:
+                let module = try minioModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "MinIO version is required.") }(); _ = try await installMinIO(module, version: params.version); return (.init(id: request.id, result: .minioStatus(.init(minio: module.status()))), true)
+            case .minioRemove:
+                guard !minioInstallInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "Wait for the MinIO source build to finish before removing the package.") }
+                let module = try minioModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "MinIO version is required.") }()
+                guard module.installedVersions().contains(where: { $0.version == params.version }) else { throw IPCErrorPayload(code: .invalidRequest, message: "Core could not verify ownership of MinIO \(params.version); no service or files were changed.") }
+                _ = try module.stop(); _ = try module.remove(requestedVersion: params.version)
+                return (.init(id: request.id, result: .minioStatus(.init(minio: module.status()))), true)
+            case .minioStart:
+                guard !minioInstallInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "Wait for the MinIO source build to finish before starting the service.") }
+                let module = try minioModule(); return (.init(id: request.id, result: .minioStatus(.init(minio: try module.start()))), true)
+            case .minioStop:
+                guard !minioInstallInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "Wait for the MinIO source build to finish before stopping the service.") }
+                let module = try minioModule(); return (.init(id: request.id, result: .minioStatus(.init(minio: try module.stop()))), true)
+            case .minioStatus:
+                let module = try minioModule(); return (.init(id: request.id, result: .minioStatus(.init(minio: module.status()))), true)
+            case .typesenseInstall:
+                let module = try typesenseModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "Typesense version is required.") }(); _ = try await installTypesense(module, version: params.version); return (.init(id: request.id, result: .typesenseStatus(.init(typesense: module.status()))), true)
+            case .typesenseRemove:
+                guard !typesenseInstallInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "Wait for the Typesense download to finish before removing the package.") }
+                let module = try typesenseModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "Typesense version is required.") }()
+                guard module.installedVersions().contains(where: { $0.version == params.version }) else { throw IPCErrorPayload(code: .invalidRequest, message: "Core could not verify ownership of Typesense \(params.version); no service or files were changed.") }
+                _ = try module.stop(); _ = try module.remove(requestedVersion: params.version)
+                return (.init(id: request.id, result: .typesenseStatus(.init(typesense: module.status()))), true)
+            case .typesenseStart:
+                guard !typesenseInstallInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "Wait for the Typesense download to finish before starting the service.") }
+                let module = try typesenseModule(); return (.init(id: request.id, result: .typesenseStatus(.init(typesense: try module.start()))), true)
+            case .typesenseStop:
+                guard !typesenseInstallInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "Wait for the Typesense download to finish before stopping the service.") }
+                let module = try typesenseModule(); return (.init(id: request.id, result: .typesenseStatus(.init(typesense: try module.stop()))), true)
+            case .typesenseStatus:
+                let module = try typesenseModule(); return (.init(id: request.id, result: .typesenseStatus(.init(typesense: module.status()))), true)
+            case .mongoDBInstall:
+                let module = try mongoDBModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "MongoDB version is required.") }(); _ = try await installMongoDB(module, version: params.version); return (.init(id: request.id, result: .mongoDBStatus(.init(mongodb: module.status()))), true)
+            case .mongoDBRemove:
+                guard !mongoDBInstallInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "Wait for the MongoDB download to finish before removing the package.") }
+                let module = try mongoDBModule(); let params = try request.params?.decode(PHPVersionRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "MongoDB version is required.") }()
+                guard module.installedVersions().contains(where: { $0.version == params.version }) else { throw IPCErrorPayload(code: .invalidRequest, message: "Core could not verify ownership of MongoDB \(params.version); no service or files were changed.") }
+                _ = try module.stop(); _ = try module.remove(requestedVersion: params.version)
+                return (.init(id: request.id, result: .mongoDBStatus(.init(mongodb: module.status()))), true)
+            case .mongoDBStart:
+                guard !mongoDBInstallInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "Wait for the MongoDB download to finish before starting the service.") }
+                let module = try mongoDBModule(); return (.init(id: request.id, result: .mongoDBStatus(.init(mongodb: try module.start()))), true)
+            case .mongoDBStop:
+                guard !mongoDBInstallInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "Wait for the MongoDB download to finish before stopping the service.") }
+                let module = try mongoDBModule(); return (.init(id: request.id, result: .mongoDBStatus(.init(mongodb: try module.stop()))), true)
+            case .mongoDBStatus:
+                let module = try mongoDBModule(); return (.init(id: request.id, result: .mongoDBStatus(.init(mongodb: module.status()))), true)
+            case .cloudflareTunnelStart:
+                guard !cloudflareTunnelStartInFlight, !cloudflareTunnelStopInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "A Cloudflare Quick Tunnel operation is already in progress.") }
+                let module = try cloudflareTunnelModule()
+                let params = try request.params?.decode(CloudflareTunnelStartRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "Project and route details are required to share a site.") }()
+                cloudflareTunnelStartInFlight = true
+                defer { cloudflareTunnelStartInFlight = false }
+                guard let intent = routeIntents[params.routeID], intent.projectPath == params.projectPath, let projectID = intent.projectID,
+                      let project = try await registry.linkedProject(id: ProjectID(rawValue: projectID)), project.rootPath.string == params.projectPath,
+                      project.availability == .available else { throw IPCErrorPayload(code: .invalidRequest, message: "This route is not owned by the selected available project.") }
+                let report = try await projectEnvironmentReport(for: project)
+                guard let origin = report.usableSiteURL, origin.host?.caseInsensitiveCompare(intent.route.hostname) == .orderedSame else {
+                    throw IPCErrorPayload(code: .invalidRequest, message: "The selected project site is not currently healthy and ready to share.")
+                }
+                let tunnel = try await Task.detached(priority: .userInitiated) { try module.start(projectPath: params.projectPath, origin: origin, allowedEmails: params.allowedEmails) }.value
+                return (.init(id: request.id, result: .cloudflareTunnelStatus(.init(tunnel: tunnel))), true)
+            case .cloudflareTunnelStop:
+                guard !cloudflareTunnelStartInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "Wait for Cloudflare Quick Tunnel startup to finish before stopping it.") }
+                guard !cloudflareTunnelStopInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "Cloudflare Quick Tunnel shutdown is already in progress.") }
+                let module = try cloudflareTunnelModule()
+                cloudflareTunnelStopInFlight = true
+                defer { cloudflareTunnelStopInFlight = false }
+                let tunnel = try await Task.detached(priority: .userInitiated) { try module.stop() }.value
+                return (.init(id: request.id, result: .cloudflareTunnelStatus(.init(tunnel: tunnel))), true)
+            case .cloudflareTunnelStatus:
+                let module = try cloudflareTunnelModule()
+                return (.init(id: request.id, result: .cloudflareTunnelStatus(.init(tunnel: module.status()))), true)
             case .routingStatus:
                 return (.init(id: request.id, result: .routingStatus(.init(router: await router.status()))), true)
             case .routingStart:
@@ -844,6 +956,16 @@ public actor CoreRequestDispatcher {
         } catch let error as MySQLModuleError {
             return (.init(id: request.id, error: map(error)), true)
         } catch let error as MailpitModuleError {
+            return (.init(id: request.id, error: map(error)), true)
+        } catch let error as MeilisearchModuleError {
+            return (.init(id: request.id, error: map(error)), true)
+        } catch let error as MariaDBModuleError {
+            return (.init(id: request.id, error: map(error)), true)
+        } catch let error as MinIOModuleError {
+            return (.init(id: request.id, error: map(error)), true)
+        } catch let error as TypesenseModuleError {
+            return (.init(id: request.id, error: map(error)), true)
+        } catch let error as MongoDBModuleError {
             return (.init(id: request.id, error: map(error)), true)
         } catch let error as ProjectRegistryError {
             return (.init(id: request.id, error: map(error)), true)
@@ -1204,6 +1326,30 @@ public actor CoreRequestDispatcher {
         phpPackageOperationsInFlight += 1
         defer { phpPackageOperationsInFlight -= 1 }
         return try await body()
+    }
+
+    private func installMinIO(_ module: MinIOModule, version: String) async throws -> MinIOPackage {
+        guard !minioInstallInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "A MinIO source build is already in progress.") }
+        guard !shutdownBegun else { throw IPCErrorPayload(code: .invalidRequest, message: "Core shutdown is in progress.") }
+        minioInstallInFlight = true
+        defer { minioInstallInFlight = false }
+        return try await Task.detached(priority: .utility) { try module.install(requestedVersion: version) }.value
+    }
+
+    private func installTypesense(_ module: TypesenseModule, version: String) async throws -> TypesensePackage {
+        guard !typesenseInstallInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "A Typesense download is already in progress.") }
+        guard !shutdownBegun else { throw IPCErrorPayload(code: .invalidRequest, message: "Core shutdown is in progress.") }
+        typesenseInstallInFlight = true
+        defer { typesenseInstallInFlight = false }
+        return try await Task.detached(priority: .utility) { try module.install(requestedVersion: version) }.value
+    }
+
+    private func installMongoDB(_ module: MongoDBModule, version: String) async throws -> MongoDBPackage {
+        guard !mongoDBInstallInFlight else { throw IPCErrorPayload(code: .invalidRequest, message: "A MongoDB download is already in progress.") }
+        guard !shutdownBegun else { throw IPCErrorPayload(code: .invalidRequest, message: "Core shutdown is in progress.") }
+        mongoDBInstallInFlight = true
+        defer { mongoDBInstallInFlight = false }
+        return try await Task.detached(priority: .utility) { try module.install(requestedVersion: version) }.value
     }
 
     private(set) var lastPHPDefaultSwitchTimings: [String: Double] = [:]
@@ -1750,6 +1896,22 @@ public actor CoreRequestDispatcher {
             logShutdownTiming("waiting for Node package installation")
             do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
         }
+        while minioInstallInFlight {
+            logShutdownTiming("waiting for MinIO source build")
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+        }
+        while typesenseInstallInFlight {
+            logShutdownTiming("waiting for Typesense package installation")
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+        }
+        while mongoDBInstallInFlight {
+            logShutdownTiming("waiting for MongoDB package installation")
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+        }
+        while cloudflareTunnelStartInFlight || cloudflareTunnelStopInFlight {
+            logShutdownTiming("waiting for Cloudflare Quick Tunnel startup")
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+        }
         parkRouteMonitorTask?.cancel()
         if let parkRouteMonitorTask { await parkRouteMonitorTask.value }
         parkRouteMonitorTask = nil
@@ -1801,6 +1963,51 @@ public actor CoreRequestDispatcher {
             }
             logShutdownTiming("Mailpit end")
         } else { outcomes.append(.init(component: "mailpit", succeeded: true, detail: "Mailpit provider is not configured.")) }
+
+        if let mariaDB {
+            result("mariadb") {
+                let status = try mariaDB.stop()
+                guard status.state == .stopped || status.state == .installed || status.state == .notInstalled || status.state == .conflict else { throw NSError(domain: "VaelenShutdown", code: 7, userInfo: [NSLocalizedDescriptionKey: "MariaDB reports \(status.health)"]) }
+                return "MariaDB is \(status.state.rawValue)."
+            }
+        } else { outcomes.append(.init(component: "mariadb", succeeded: true, detail: "MariaDB provider is not configured.")) }
+        if let minio {
+            result("minio") {
+                let status = try minio.stop()
+                guard status.state == .stopped || status.state == .installed || status.state == .notInstalled || status.state == .conflict else { throw NSError(domain: "VaelenShutdown", code: 8, userInfo: [NSLocalizedDescriptionKey: "MinIO reports \(status.health)"]) }
+                return "MinIO is \(status.state.rawValue)."
+            }
+        } else { outcomes.append(.init(component: "minio", succeeded: true, detail: "MinIO provider is not configured.")) }
+        if let typesense {
+            result("typesense") {
+                let status = try typesense.stop()
+                guard status.state == .stopped || status.state == .installed || status.state == .notInstalled || status.state == .conflict else { throw NSError(domain: "VaelenShutdown", code: 9, userInfo: [NSLocalizedDescriptionKey: "Typesense reports \(status.health)"]) }
+                return "Typesense is \(status.state.rawValue)."
+            }
+        } else { outcomes.append(.init(component: "typesense", succeeded: true, detail: "Typesense provider is not configured.")) }
+        if let mongoDB {
+            result("mongodb") {
+                let status = try mongoDB.stopForShutdown()
+                guard status.state == .stopped || status.state == .installed || status.state == .notInstalled || status.state == .conflict else { throw NSError(domain: "VaelenShutdown", code: 10, userInfo: [NSLocalizedDescriptionKey: "MongoDB reports \(status.health)"]) }
+                return "MongoDB is \(status.state.rawValue)."
+            }
+        } else { outcomes.append(.init(component: "mongodb", succeeded: true, detail: "MongoDB provider is not configured.")) }
+        if let cloudflareTunnel {
+            result("cloudflare-tunnel") {
+                let status = try cloudflareTunnel.stop()
+                guard status.state == .stopped else { throw CloudflareTunnelError.stopUnconfirmed }
+                return "Stopped the active Cloudflare Quick Tunnel."
+            }
+        } else { outcomes.append(.init(component: "cloudflare-tunnel", succeeded: true, detail: "Cloudflare Tunnel provider is not configured.")) }
+        if let meilisearch {
+            logShutdownTiming("Meilisearch begin")
+            result("meilisearch") {
+                let status = try meilisearch.stop()
+                guard status.state == .stopped || status.state == .installed || status.state == .notInstalled || status.state == .conflict else { throw NSError(domain: "VaelenShutdown", code: 6, userInfo: [NSLocalizedDescriptionKey: "Meilisearch reports \(status.health)"]) }
+                return "Stopped or already stopped."
+            }
+            logShutdownTiming("Meilisearch end")
+        } else { outcomes.append(.init(component: "meilisearch", succeeded: true, detail: "Meilisearch provider is not configured.")) }
 
         logShutdownTiming("Caddy begin")
         do {
@@ -1879,6 +2086,12 @@ public actor CoreRequestDispatcher {
     }
     private func mysqlModule() throws -> MySQLModule { guard let mysql else { throw IPCErrorPayload(code: .internalError, message: "MySQL module is not configured.") }; return mysql }
     private func mailpitModule() throws -> MailpitModule { guard let mailpit else { throw IPCErrorPayload(code: .internalError, message: "Mailpit module is not configured.") }; return mailpit }
+    private func mariaDBModule() throws -> MariaDBModule { guard let mariaDB else { throw IPCErrorPayload(code: .internalError, message: "MariaDB module is not configured.") }; return mariaDB }
+    private func meilisearchModule() throws -> MeilisearchModule { guard let meilisearch else { throw IPCErrorPayload(code: .internalError, message: "Meilisearch module is not configured.") }; return meilisearch }
+    private func minioModule() throws -> MinIOModule { guard let minio else { throw IPCErrorPayload(code: .internalError, message: "MinIO module is not configured.") }; return minio }
+    private func typesenseModule() throws -> TypesenseModule { guard let typesense else { throw IPCErrorPayload(code: .internalError, message: "Typesense module is not configured.") }; return typesense }
+    private func mongoDBModule() throws -> MongoDBModule { guard let mongoDB else { throw IPCErrorPayload(code: .internalError, message: "MongoDB module is not configured.") }; return mongoDB }
+    private func cloudflareTunnelModule() throws -> CloudflareTunnelModule { guard let cloudflareTunnel else { throw IPCErrorPayload(code: .internalError, message: "Cloudflare Tunnel module is not configured.") }; return cloudflareTunnel }
 
     private func resolveProject(selector: String?, workingDirectory: String) async throws -> Project {
         let projects = try await registry.projectsList()
@@ -2838,6 +3051,51 @@ public actor CoreRequestDispatcher {
         case .processIdentityMismatch: return .init(code: .invalidRequest, message: "Mailpit process identity could not be verified; no process was signaled.")
         case .unhealthy(let detail): return .init(code: .invalidRequest, message: "Mailpit is unhealthy: \(detail)")
         default: return .init(code: .internalError, message: "Mailpit operation failed: \(error)")
+        }
+    }
+
+    private func map(_ error: MariaDBModuleError) -> IPCErrorPayload {
+        switch error {
+        case .unsupportedVersion, .unsupportedSystem, .packageMissing, .partialInitialization: return .init(code: .invalidRequest, message: "MariaDB operation rejected: \(error)")
+        case .portConflict(let port): return .init(code: .invalidRequest, message: "MariaDB port conflict on 127.0.0.1:\(port); external processes were not modified.")
+        case .processIdentityMismatch: return .init(code: .invalidRequest, message: "MariaDB process identity could not be verified; no process was signaled.")
+        default: return .init(code: .internalError, message: "MariaDB operation failed: \(error)")
+        }
+    }
+    private func map(_ error: MeilisearchModuleError) -> IPCErrorPayload {
+        switch error {
+        case .unsupportedVersion, .packageMissing: return .init(code: .invalidRequest, message: "Meilisearch operation rejected: \(error)")
+        case .portConflict(let port): return .init(code: .invalidRequest, message: "Meilisearch port conflict on 127.0.0.1:\(port); external processes were not modified.")
+        case .processIdentityMismatch: return .init(code: .invalidRequest, message: "Meilisearch process identity could not be verified; no process was signaled.")
+        case .unhealthy(let detail): return .init(code: .invalidRequest, message: "Meilisearch is unhealthy: \(detail)")
+        default: return .init(code: .internalError, message: "Meilisearch operation failed: \(error)")
+        }
+    }
+    private func map(_ error: TypesenseModuleError) -> IPCErrorPayload {
+        switch error {
+        case .unsupportedVersion, .packageMissing: return .init(code: .invalidRequest, message: "Typesense operation rejected: \(error)")
+        case .portConflict(let port): return .init(code: .invalidRequest, message: "Typesense port conflict on 127.0.0.1:\(port); external processes were not modified.")
+        case .processIdentityMismatch: return .init(code: .invalidRequest, message: "Typesense process identity could not be verified; no process was signaled.")
+        case .unhealthy(let detail): return .init(code: .invalidRequest, message: "Typesense is unhealthy: \(detail)")
+        default: return .init(code: .internalError, message: "Typesense operation failed: \(error)")
+        }
+    }
+    private func map(_ error: MongoDBModuleError) -> IPCErrorPayload {
+        switch error {
+        case .unsupportedVersion, .packageMissing: return .init(code: .invalidRequest, message: "MongoDB operation rejected: \(error)")
+        case .portConflict(let port): return .init(code: .invalidRequest, message: "MongoDB port conflict on 127.0.0.1:\(port); external processes were not modified.")
+        case .processIdentityMismatch: return .init(code: .invalidRequest, message: "MongoDB process identity could not be verified; no process was signaled.")
+        case .unhealthy(let detail): return .init(code: .invalidRequest, message: "MongoDB is unhealthy: \(detail)")
+        default: return .init(code: .internalError, message: "MongoDB operation failed: \(error)")
+        }
+    }
+    private func map(_ error: MinIOModuleError) -> IPCErrorPayload {
+        switch error {
+        case .unsupportedVersion, .unsupportedSystem, .packageMissing: return .init(code: .invalidRequest, message: "MinIO operation rejected: \(error)")
+        case .portConflict(let port): return .init(code: .invalidRequest, message: "MinIO port conflict on 127.0.0.1:\(port); external processes were not modified.")
+        case .processIdentityMismatch: return .init(code: .invalidRequest, message: "MinIO process identity could not be verified; no process was signaled.")
+        case .unhealthy(let detail): return .init(code: .invalidRequest, message: "MinIO is unhealthy: \(detail)")
+        default: return .init(code: .internalError, message: "MinIO operation failed: \(error)")
         }
     }
 

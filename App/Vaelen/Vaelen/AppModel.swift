@@ -41,6 +41,14 @@ final class AppModel {
     }
 
     private(set) var state: State = .connecting
+    private(set) var meilisearchStatus: MeilisearchStatus?
+    private(set) var mariaDBStatus: MariaDBStatus?
+    private(set) var minioStatus: MinIOStatus?
+    private(set) var typesenseStatus: TypesenseStatus?
+    private(set) var mongoDBStatus: MongoDBStatus?
+    private(set) var cloudflareTunnelStatus: CloudflareTunnelStatus?
+    private(set) var cloudflareTunnelError: String?
+    private(set) var cloudflareTunnelInFlight = false
     var mailpitStatus: MailpitStatus? {
         guard case .running(_, _, _, _, _, _, _, _, let mailpit) = state else { return nil }
         return mailpit
@@ -223,13 +231,13 @@ final class AppModel {
             switch mode {
             case "pending":
                 model.state = .connecting
-                model.pendingServiceReads = ["PHP", "routing", "DNS", "TLS", "standard-ports", "MySQL", "Mailpit"]
+                model.pendingServiceReads = ["PHP", "routing", "DNS", "TLS", "standard-ports", "MySQL", "Mailpit", "Meilisearch", "MariaDB", "MinIO", "Typesense", "MongoDB"]
                 model.phpCatalogReadPending = true
                 model.phpConfigurationReadPending = true
             case "unavailable":
                 model.state = .unavailable
                 model.coreLaunchError = "Fixture: Core observations are unavailable."
-            case "partial", "empty", "installed", "all-installed", "install-failed", "remove-failed", "php-settings", "php-settings-no-default", "php-settings-error", "php-settings-invalid", "php-settings-saving", "php-update-review", "php-update-progress", "php-update-unknown-total", "php-update-success", "php-update-failed", "php-update-checking", "php-update-check-failed", "php-release-security", "php-release-coexist", "php-release-stale", "node-settings-selected", "node-settings-unpinned", "node-settings-unavailable", "project-adoption", "service-backup":
+            case "partial", "empty", "installed", "all-installed", "install-failed", "remove-failed", "php-settings", "php-settings-no-default", "php-settings-error", "php-settings-invalid", "php-settings-saving", "php-update-review", "php-update-progress", "php-update-unknown-total", "php-update-success", "php-update-failed", "php-update-checking", "php-update-check-failed", "php-release-security", "php-release-coexist", "php-release-stale", "node-settings-selected", "node-settings-unpinned", "node-settings-unavailable", "project-adoption", "project-sharing", "service-backup":
                 model.settingsFixtureOperationFailure = mode == "install-failed" || mode == "remove-failed"
                 let mysqlState: MySQLState = mode == "node-settings-selected" ? .running : mode == "partial" ? .unhealthy : (mode == "installed" || mode == "all-installed" || mode == "remove-failed") ? .stopped : .notInstalled
                 let mysqlVersion = (mode == "node-settings-selected" || mode == "installed" || mode == "all-installed" || mode == "remove-failed") ? "8.4.11" : nil
@@ -256,9 +264,28 @@ final class AppModel {
                     uiEndpoint: "http://127.0.0.1:8025",
                     executablePath: "/fixture/mailpit"
                 )
+                let meilisearchInstalled = mode == "all-installed"
+                model.meilisearchStatus = MeilisearchStatus(
+                    state: meilisearchInstalled ? .installed : .notInstalled,
+                    health: meilisearchInstalled ? "stopped" : "not-installed",
+                    installedVersion: meilisearchInstalled ? MeilisearchModule.defaultVersion : nil,
+                    pid: nil,
+                    port: VaelenNetworkPorts.meilisearchHTTP,
+                    endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.meilisearchHTTP)",
+                    dataDirectory: "/fixture/meilisearch/data",
+                    executablePath: "/fixture/meilisearch"
+                )
+                let mariaDBInstalled = mode == "all-installed"
+                model.mariaDBStatus = MariaDBStatus(state: mariaDBInstalled ? .installed : .notInstalled, health: mariaDBInstalled ? "stopped" : "not-installed", installedVersion: mariaDBInstalled ? MariaDBModule.defaultVersion : nil, pid: nil, port: VaelenNetworkPorts.mariaDB, endpoint: "127.0.0.1:\(VaelenNetworkPorts.mariaDB)", dataDirectory: "/fixture/mariadb/data", logPath: "/fixture/mariadb.log", executablePath: "/fixture/mariadbd")
+                let minioInstalled = mode == "all-installed"
+                model.minioStatus = MinIOStatus(state: minioInstalled ? .installed : .notInstalled, health: minioInstalled ? "stopped" : "not-installed", installedVersion: minioInstalled ? MinIOModule.defaultVersion : nil, pid: nil, s3Port: VaelenNetworkPorts.minioS3, consolePort: VaelenNetworkPorts.minioConsole, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.minioS3)", consoleURL: "http://127.0.0.1:\(VaelenNetworkPorts.minioConsole)", dataDirectory: "/fixture/minio/data", logPath: "/fixture/minio.log", executablePath: "/fixture/minio", accessKey: minioInstalled ? "vaelen" : nil, secretKey: minioInstalled ? "fixture-minio-secret" : nil)
+                let typesenseInstalled = mode == "all-installed"
+                model.typesenseStatus = TypesenseStatus(state: typesenseInstalled ? .installed : .notInstalled, health: typesenseInstalled ? "stopped" : "not-installed", installedVersion: typesenseInstalled ? TypesenseModule.defaultVersion : nil, pid: nil, port: VaelenNetworkPorts.typesenseHTTP, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.typesenseHTTP)", dataDirectory: "/fixture/typesense/data", executablePath: "/fixture/typesense/typesense-server", apiKey: "fixture-typesense-api-key")
+                let mongoDBInstalled = mode == "all-installed"
+                model.mongoDBStatus = MongoDBStatus(state: mongoDBInstalled ? .installed : .notInstalled, health: mongoDBInstalled ? "stopped" : "not-installed", installedVersion: mongoDBInstalled ? MongoDBModule.defaultVersion : nil, pid: nil, port: VaelenNetworkPorts.mongoDB, endpoint: "mongodb://127.0.0.1:\(VaelenNetworkPorts.mongoDB)", dataDirectory: "/fixture/mongodb/data", executablePath: "/fixture/mongodb/mongod")
                 let status = CoreStatusResponse(core: CoreRuntime(version: "0.0.14-fixture", pid: 1).status, protocolVersion: 1, serviceIntents: [])
                 model.state = .running(status, [], nil, RouterStatus(provider: "Caddy", providerVersion: "fixture", state: .stopped, health: .unknown, routeCount: 0), nil, nil, nil, mysql, mailpit)
-                if mode.hasPrefix("node-settings-") || mode == "project-adoption" {
+                if mode.hasPrefix("node-settings-") || mode == "project-adoption" || mode == "project-sharing" {
                     let projectID = UUID(uuidString: "C0B8DF3A-310A-4F20-9FC5-F7F4B01CC407")!
                     let project = ProjectWire(id: projectID, name: "Storefront", path: "/fixture/projects/storefront", registration: "linked", availability: "available", detectedFramework: "Next.js")
                     let version = try! NodeVersion("24.22.1")
@@ -266,7 +293,7 @@ final class AppModel {
                     let packageJSON = Data(#"{"version":"24.22.1","platform":"darwin","architecture":"arm64","artifactSHA256":"fixture","receiptVersion":1}"#.utf8)
                     let package = try? JSONDecoder().decode(NodePackageIdentity.self, from: packageJSON)
                     model.linkedProjects = [project]
-                    if mode == "node-settings-selected" || mode == "project-adoption" {
+                    if mode == "node-settings-selected" || mode == "project-adoption" || mode == "project-sharing" {
                         let projectDomain = Project(
                             id: ProjectID(rawValue: projectID),
                             name: project.name,
@@ -283,14 +310,21 @@ final class AppModel {
                             defaultVersion: "8.4.24",
                             overrideVersion: "8.3.22"
                         )
+                        let sharingFixture = mode == "project-sharing"
+                        let shareRoute = Route(hostname: "storefront.test", target: .staticFiles(documentRoot: project.path + "/public"), tls: .disabled)
+                        let shareIntent = RouteIntent(route: shareRoute, projectID: projectID, projectPath: project.path)
+                        if sharingFixture {
+                            model.configuredRoutes = [shareIntent]
+                            model.state = .running(status, [project], nil, RouterStatus(provider: "Caddy", providerVersion: "fixture", state: .running, health: .healthy, routeCount: 1), nil, nil, nil, mysql, mailpit)
+                        }
                         let observed = ProjectObservedEnvironment(
                             php: php,
                             mysql: mysql,
                             mailpit: nil,
-                            route: ProjectObservedRoute(intentExists: false, routerState: .stopped, routerHealth: .unknown),
-                            dns: DNSStatus(state: .notInstalled, ownership: .none, health: "not-installed"),
+                            route: sharingFixture ? ProjectObservedRoute(intentExists: true, hostname: shareRoute.hostname, documentRoot: project.path + "/public", tls: .disabled, routerState: .running, routerHealth: .healthy, associationState: .durable, mutationAuthority: .allowed, runtimeRouteObserved: true, associatedRouteCount: 1) : ProjectObservedRoute(intentExists: false, routerState: .stopped, routerHealth: .unknown),
+                            dns: sharingFixture ? DNSStatus(state: .installed, ownership: .vaelen, resolverContent: "nameserver 127.0.0.1 port 53535", pid: 4242, responderState: .ownedRunning, health: "healthy") : DNSStatus(state: .notInstalled, ownership: .none, health: "not-installed"),
                             tls: TLSStatus(state: .absent),
-                            standardPorts: StandardPortsStatus(state: .absent)
+                            standardPorts: StandardPortsStatus(state: sharingFixture ? .healthy : .absent)
                         )
                         let derived = ProjectDerivedEnvironment(
                             framework: ProjectFrameworkInspection(framework: "Next.js", confidence: .unknown, evidence: []),
@@ -435,6 +469,11 @@ final class AppModel {
     func startupIssue(for service: String) -> String? { startupServiceIssues[service] }
     func isServiceReadPending(_ service: String) -> Bool {
         guard pendingServiceReads.contains(service) else { return false }
+        if service == "Meilisearch" { return meilisearchStatus == nil }
+        if service == "MariaDB" { return mariaDBStatus == nil }
+        if service == "MinIO" { return minioStatus == nil }
+        if service == "Typesense" { return typesenseStatus == nil }
+        if service == "MongoDB" { return mongoDBStatus == nil }
         guard case .running(_, _, let php, let routing, let dns, let tls, let ports, let mysql, let mailpit) = state else { return true }
         switch service {
         case "PHP": return php == nil
@@ -448,7 +487,12 @@ final class AppModel {
         }
     }
 
-    private func updateFixturePackages(mysql: MySQLStatus? = nil, mailpit: MailpitStatus? = nil) {
+    private func updateFixturePackages(mysql: MySQLStatus? = nil, mailpit: MailpitStatus? = nil, meilisearch: MeilisearchStatus? = nil, mariaDB: MariaDBStatus? = nil, minio: MinIOStatus? = nil, typesense: TypesenseStatus? = nil, mongoDB: MongoDBStatus? = nil) {
+        if let meilisearch { meilisearchStatus = meilisearch }
+        if let mariaDB { mariaDBStatus = mariaDB }
+        if let minio { minioStatus = minio }
+        if let typesense { typesenseStatus = typesense }
+        if let mongoDB { mongoDBStatus = mongoDB }
         guard isSettingsFixture,
               case .running(let status, let projects, let php, let routing, let dns, let tls, let ports, let oldMySQL, let oldMailpit) = state else { return }
         state = .running(status, projects, php, routing, dns, tls, ports, mysql ?? oldMySQL, mailpit ?? oldMailpit)
@@ -586,7 +630,7 @@ final class AppModel {
                 cachedPorts = nil; cachedMySQL = nil; cachedMailpit = nil
             }
 
-            pendingServiceReads.formUnion(["PHP", "routing", "DNS", "TLS", "standard-ports", "MySQL", "Mailpit"])
+            pendingServiceReads.formUnion(["PHP", "routing", "DNS", "TLS", "standard-ports", "MySQL", "Mailpit", "Meilisearch", "MariaDB", "MinIO", "Typesense", "MongoDB", "Cloudflare Tunnel"])
             phpCatalogReadPending = true
             state = .running(status, projects, cachedPHP, cachedRouting, cachedDNS, cachedTLS, cachedPorts, cachedMySQL, cachedMailpit)
 
@@ -598,13 +642,25 @@ final class AppModel {
             async let portsTask = trackedIndependentCoreRead("standard-ports") { try await $0.portsStatus() }
             async let mysqlTask = trackedIndependentCoreRead("MySQL") { try await $0.mysqlStatus() }
             async let mailpitTask = trackedIndependentCoreRead("Mailpit") { try await $0.mailpitStatus() }
-            let (php, routing, dns, tls, ports, mysql, mailpit) = await (phpTask, routingTask, dnsTask, tlsTask, portsTask, mysqlTask, mailpitTask)
-            Self.startupLogger.info("startup phase=seven-service-reads elapsed_ms=\(Self.elapsedMilliseconds(since: serviceReadsStarted))")
+            async let meilisearchTask = trackedIndependentCoreRead("Meilisearch") { try await $0.meilisearchStatus() }
+            async let mariaDBTask = trackedIndependentCoreRead("MariaDB") { try await $0.mariaDBStatus() }
+            async let minioTask = trackedIndependentCoreRead("MinIO") { try await $0.minioStatus() }
+            async let typesenseTask = trackedIndependentCoreRead("Typesense") { try await $0.typesenseStatus() }
+            async let mongoDBTask = trackedIndependentCoreRead("MongoDB") { try await $0.mongoDBStatus() }
+            async let cloudflareTunnelTask = trackedIndependentCoreRead("Cloudflare Tunnel") { try await $0.cloudflareTunnelStatus() }
+            let (php, routing, dns, tls, ports, mysql, mailpit, meilisearch, mariaDB, minio, typesense, mongoDB, cloudflareTunnel) = await (phpTask, routingTask, dnsTask, tlsTask, portsTask, mysqlTask, mailpitTask, meilisearchTask, mariaDBTask, minioTask, typesenseTask, mongoDBTask, cloudflareTunnelTask)
+            Self.startupLogger.info("startup phase=eleven-service-reads elapsed_ms=\(Self.elapsedMilliseconds(since: serviceReadsStarted))")
             guard generation == refreshGeneration else { await client.disconnect(); return }
             if startupServiceIssues.isEmpty {
-                let successCount = [php != nil, routing != nil, dns != nil, tls != nil, ports != nil, mysql != nil, mailpit != nil].filter { $0 }.count
-                finishServiceReadinessCheck(CoreServiceReadiness.resolve(serviceIssues: startupServiceIssues, requiredReadCount: 7, completedReadCount: 7, successfulReadCount: successCount))
+                let successCount = [php != nil, routing != nil, dns != nil, tls != nil, ports != nil, mysql != nil, mailpit != nil, meilisearch != nil, mariaDB != nil, minio != nil, typesense != nil, mongoDB != nil, cloudflareTunnel != nil].filter { $0 }.count
+                finishServiceReadinessCheck(CoreServiceReadiness.resolve(serviceIssues: startupServiceIssues, requiredReadCount: 13, completedReadCount: 13, successfulReadCount: successCount))
             }
+            meilisearchStatus = meilisearch
+            mariaDBStatus = mariaDB
+            minioStatus = minio
+            typesenseStatus = typesense
+            mongoDBStatus = mongoDB
+            cloudflareTunnelStatus = cloudflareTunnel
             state = .running(status, projects, php, routing, dns, tls, ports, mysql, mailpit)
 
             let linkedProjects = try await client.linkedProjects()
@@ -698,7 +754,7 @@ final class AppModel {
             let outstanding = self.pendingServiceReads.sorted().joined(separator: ",")
             let elapsed = self.serviceCheckStartedAt.map(Self.elapsedMilliseconds(since:)) ?? 12_000
             Self.startupLogger.error("startup milestone=service-state-timeout elapsed_ms=\(elapsed) outstanding=\(outstanding, privacy: .public)")
-            let unavailable = CoreServiceReadiness.resolve(serviceIssues: self.startupServiceIssues, requiredReadCount: 7, completedReadCount: 0, successfulReadCount: 0, timedOut: true)
+            let unavailable = CoreServiceReadiness.resolve(serviceIssues: self.startupServiceIssues, requiredReadCount: 9, completedReadCount: 0, successfulReadCount: 0, timedOut: true)
             if !preserveReadinessOnTimeout { self.finishServiceReadinessCheck(unavailable) }
         }
     }
@@ -1169,6 +1225,146 @@ final class AppModel {
         }
         await performServiceCommand("Removing Mailpit package…") { client in _ = try await client.mailpitRemove(version) }
     }
+    func installMeilisearch() async {
+        if isSettingsFixture {
+            if settingsFixtureOperationFailure { serviceError = "Fixture: install failed; Core inventory is unchanged."; return }
+            serviceError = nil
+            updateFixturePackages(meilisearch: MeilisearchStatus(state: .installed, health: "stopped", installedVersion: MeilisearchModule.defaultVersion, pid: nil, port: VaelenNetworkPorts.meilisearchHTTP, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.meilisearchHTTP)", dataDirectory: "/fixture/meilisearch/data", executablePath: "/fixture/meilisearch"))
+            return
+        }
+        await performServiceCommand("Installing Meilisearch…") { client in _ = try await client.meilisearchInstall(MeilisearchModule.defaultVersion) }
+    }
+    func startMeilisearch() async {
+        if isSettingsFixture {
+            if settingsFixtureOperationFailure { serviceError = "Fixture: start failed; Core state is unchanged."; return }
+            serviceError = nil
+            updateFixturePackages(meilisearch: MeilisearchStatus(state: .running, health: "healthy", installedVersion: MeilisearchModule.defaultVersion, pid: 4242, port: VaelenNetworkPorts.meilisearchHTTP, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.meilisearchHTTP)", dataDirectory: "/fixture/meilisearch/data", executablePath: "/fixture/meilisearch"))
+            return
+        }
+        await performServiceCommand("Starting Meilisearch…") { client in _ = try await client.meilisearchStart() }
+    }
+    func stopMeilisearch() async {
+        if isSettingsFixture {
+            if settingsFixtureOperationFailure { serviceError = "Fixture: stop failed; Core state is unchanged."; return }
+            serviceError = nil
+            updateFixturePackages(meilisearch: MeilisearchStatus(state: .stopped, health: "stopped", installedVersion: MeilisearchModule.defaultVersion, pid: nil, port: VaelenNetworkPorts.meilisearchHTTP, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.meilisearchHTTP)", dataDirectory: "/fixture/meilisearch/data", executablePath: "/fixture/meilisearch"))
+            return
+        }
+        await performServiceCommand("Stopping Meilisearch…") { client in _ = try await client.meilisearchStop() }
+    }
+    func removeMeilisearch(_ version: String) async {
+        if isSettingsFixture {
+            if settingsFixtureOperationFailure { serviceError = "Fixture: removal failed; Core inventory is unchanged."; return }
+            serviceError = nil
+            updateFixturePackages(meilisearch: MeilisearchStatus(state: .notInstalled, health: "not-installed", installedVersion: nil, pid: nil, port: VaelenNetworkPorts.meilisearchHTTP, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.meilisearchHTTP)", dataDirectory: "/fixture/meilisearch/data", executablePath: "/fixture/meilisearch"))
+            return
+        }
+        await performServiceCommand("Removing Meilisearch package…") { client in _ = try await client.meilisearchRemove(version) }
+    }
+    func installTypesense() async {
+        if isSettingsFixture {
+            if settingsFixtureOperationFailure { serviceError = "Fixture: install failed; Core inventory is unchanged."; return }
+            serviceError = nil
+            updateFixturePackages(typesense: TypesenseStatus(state: .installed, health: "stopped", installedVersion: TypesenseModule.defaultVersion, pid: nil, port: VaelenNetworkPorts.typesenseHTTP, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.typesenseHTTP)", dataDirectory: "/fixture/typesense/data", executablePath: "/fixture/typesense/typesense-server", apiKey: "fixture-typesense-api-key"))
+            return
+        }
+        await performServiceCommand("Installing Typesense…") { client in _ = try await client.typesenseInstall(TypesenseModule.defaultVersion) }
+    }
+    func startTypesense() async {
+        if isSettingsFixture {
+            if settingsFixtureOperationFailure { serviceError = "Fixture: start failed; Core state is unchanged."; return }
+            serviceError = nil
+            updateFixturePackages(typesense: TypesenseStatus(state: .running, health: "healthy", installedVersion: TypesenseModule.defaultVersion, pid: 4242, port: VaelenNetworkPorts.typesenseHTTP, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.typesenseHTTP)", dataDirectory: "/fixture/typesense/data", executablePath: "/fixture/typesense/typesense-server", apiKey: "fixture-typesense-api-key"))
+            return
+        }
+        await performServiceCommand("Starting Typesense…") { client in _ = try await client.typesenseStart() }
+    }
+    func stopTypesense() async {
+        if isSettingsFixture {
+            if settingsFixtureOperationFailure { serviceError = "Fixture: stop failed; Core state is unchanged."; return }
+            serviceError = nil
+            updateFixturePackages(typesense: TypesenseStatus(state: .stopped, health: "stopped", installedVersion: TypesenseModule.defaultVersion, pid: nil, port: VaelenNetworkPorts.typesenseHTTP, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.typesenseHTTP)", dataDirectory: "/fixture/typesense/data", executablePath: "/fixture/typesense/typesense-server", apiKey: "fixture-typesense-api-key"))
+            return
+        }
+        await performServiceCommand("Stopping Typesense…") { client in _ = try await client.typesenseStop() }
+    }
+    func removeTypesense(_ version: String) async {
+        if isSettingsFixture {
+            if settingsFixtureOperationFailure { serviceError = "Fixture: removal failed; Core inventory is unchanged."; return }
+            serviceError = nil
+            updateFixturePackages(typesense: TypesenseStatus(state: .notInstalled, health: "not-installed", installedVersion: nil, pid: nil, port: VaelenNetworkPorts.typesenseHTTP, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.typesenseHTTP)", dataDirectory: "/fixture/typesense/data", executablePath: "/fixture/typesense/typesense-server", apiKey: "fixture-typesense-api-key"))
+            return
+        }
+        await performServiceCommand("Removing Typesense package…") { client in _ = try await client.typesenseRemove(version) }
+    }
+    func installMongoDB() async {
+        if isSettingsFixture { if settingsFixtureOperationFailure { serviceError = "Fixture: install failed; Core inventory is unchanged."; return }; serviceError = nil; updateFixturePackages(mongoDB: MongoDBStatus(state: .installed, health: "stopped", installedVersion: MongoDBModule.defaultVersion, pid: nil, port: VaelenNetworkPorts.mongoDB, endpoint: "mongodb://127.0.0.1:\(VaelenNetworkPorts.mongoDB)", dataDirectory: "/fixture/mongodb/data", executablePath: "/fixture/mongodb/mongod")); return }
+        await performServiceCommand("Installing MongoDB…") { client in _ = try await client.mongoDBInstall(MongoDBModule.defaultVersion) }
+    }
+    func startMongoDB() async {
+        if isSettingsFixture { if settingsFixtureOperationFailure { serviceError = "Fixture: start failed; Core state is unchanged."; return }; serviceError = nil; updateFixturePackages(mongoDB: MongoDBStatus(state: .running, health: "healthy", installedVersion: MongoDBModule.defaultVersion, pid: 4242, port: VaelenNetworkPorts.mongoDB, endpoint: "mongodb://127.0.0.1:\(VaelenNetworkPorts.mongoDB)", dataDirectory: "/fixture/mongodb/data", executablePath: "/fixture/mongodb/mongod")); return }
+        await performServiceCommand("Starting MongoDB…") { client in _ = try await client.mongoDBStart() }
+    }
+    func stopMongoDB() async {
+        if isSettingsFixture { if settingsFixtureOperationFailure { serviceError = "Fixture: stop failed; Core state is unchanged."; return }; serviceError = nil; updateFixturePackages(mongoDB: MongoDBStatus(state: .stopped, health: "stopped", installedVersion: MongoDBModule.defaultVersion, pid: nil, port: VaelenNetworkPorts.mongoDB, endpoint: "mongodb://127.0.0.1:\(VaelenNetworkPorts.mongoDB)", dataDirectory: "/fixture/mongodb/data", executablePath: "/fixture/mongodb/mongod")); return }
+        await performServiceCommand("Stopping MongoDB…") { client in _ = try await client.mongoDBStop() }
+    }
+    func removeMongoDB(_ version: String) async {
+        if isSettingsFixture { if settingsFixtureOperationFailure { serviceError = "Fixture: removal failed; Core inventory is unchanged."; return }; serviceError = nil; updateFixturePackages(mongoDB: MongoDBStatus(state: .notInstalled, health: "not-installed", installedVersion: nil, pid: nil, port: VaelenNetworkPorts.mongoDB, endpoint: "mongodb://127.0.0.1:\(VaelenNetworkPorts.mongoDB)", dataDirectory: "/fixture/mongodb/data", executablePath: "/fixture/mongodb/mongod")); return }
+        await performServiceCommand("Removing MongoDB package…") { client in _ = try await client.mongoDBRemove(version) }
+    }
+    func installMariaDB() async {
+        if isSettingsFixture { if settingsFixtureOperationFailure { serviceError = "Fixture: install failed; Core inventory is unchanged."; return }; serviceError = nil; updateFixturePackages(mariaDB: MariaDBStatus(state: .installed, health: "stopped", installedVersion: MariaDBModule.defaultVersion, pid: nil, port: VaelenNetworkPorts.mariaDB, endpoint: "127.0.0.1:\(VaelenNetworkPorts.mariaDB)", dataDirectory: "/fixture/mariadb/data", logPath: "/fixture/mariadb.log", executablePath: "/fixture/mariadbd")); return }
+        await performServiceCommand("Installing MariaDB…") { client in _ = try await client.mariaDBInstall(MariaDBModule.defaultVersion) }
+    }
+    func startMariaDB() async {
+        if isSettingsFixture { if settingsFixtureOperationFailure { serviceError = "Fixture: start failed; Core state is unchanged."; return }; serviceError = nil; updateFixturePackages(mariaDB: MariaDBStatus(state: .running, health: "healthy", installedVersion: MariaDBModule.defaultVersion, pid: 4242, port: VaelenNetworkPorts.mariaDB, endpoint: "127.0.0.1:\(VaelenNetworkPorts.mariaDB)", dataDirectory: "/fixture/mariadb/data", logPath: "/fixture/mariadb.log", executablePath: "/fixture/mariadbd")); return }
+        await performServiceCommand("Starting MariaDB…") { client in _ = try await client.mariaDBStart() }
+    }
+    func stopMariaDB() async {
+        if isSettingsFixture { if settingsFixtureOperationFailure { serviceError = "Fixture: stop failed; Core state is unchanged."; return }; serviceError = nil; updateFixturePackages(mariaDB: MariaDBStatus(state: .stopped, health: "stopped", installedVersion: MariaDBModule.defaultVersion, pid: nil, port: VaelenNetworkPorts.mariaDB, endpoint: "127.0.0.1:\(VaelenNetworkPorts.mariaDB)", dataDirectory: "/fixture/mariadb/data", logPath: "/fixture/mariadb.log", executablePath: "/fixture/mariadbd")); return }
+        await performServiceCommand("Stopping MariaDB…") { client in _ = try await client.mariaDBStop() }
+    }
+    func removeMariaDB(_ version: String) async {
+        if isSettingsFixture { if settingsFixtureOperationFailure { serviceError = "Fixture: removal failed; Core inventory is unchanged."; return }; serviceError = nil; updateFixturePackages(mariaDB: MariaDBStatus(state: .notInstalled, health: "not-installed", installedVersion: nil, pid: nil, port: VaelenNetworkPorts.mariaDB, endpoint: "127.0.0.1:\(VaelenNetworkPorts.mariaDB)", dataDirectory: "/fixture/mariadb/data", logPath: "/fixture/mariadb.log", executablePath: "/fixture/mariadbd")); return }
+        await performServiceCommand("Removing MariaDB package…") { client in _ = try await client.mariaDBRemove(version) }
+    }
+    func installMinIO() async {
+        if isSettingsFixture {
+            if settingsFixtureOperationFailure { serviceError = "Fixture: install failed; Core inventory is unchanged."; return }
+            serviceError = nil
+            updateFixturePackages(minio: MinIOStatus(state: .installed, health: "stopped", installedVersion: MinIOModule.defaultVersion, pid: nil, s3Port: VaelenNetworkPorts.minioS3, consolePort: VaelenNetworkPorts.minioConsole, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.minioS3)", consoleURL: "http://127.0.0.1:\(VaelenNetworkPorts.minioConsole)", dataDirectory: "/fixture/minio/data", logPath: "/fixture/minio.log", executablePath: "/fixture/minio", accessKey: "vaelen", secretKey: "fixture-minio-secret"))
+            return
+        }
+        await performServiceCommand("Building MinIO from source…") { client in _ = try await client.minioInstall(MinIOModule.defaultVersion) }
+    }
+    func startMinIO() async {
+        if isSettingsFixture {
+            if settingsFixtureOperationFailure { serviceError = "Fixture: start failed; Core state is unchanged."; return }
+            serviceError = nil
+            updateFixturePackages(minio: MinIOStatus(state: .running, health: "healthy", installedVersion: MinIOModule.defaultVersion, pid: 4242, s3Port: VaelenNetworkPorts.minioS3, consolePort: VaelenNetworkPorts.minioConsole, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.minioS3)", consoleURL: "http://127.0.0.1:\(VaelenNetworkPorts.minioConsole)", dataDirectory: "/fixture/minio/data", logPath: "/fixture/minio.log", executablePath: "/fixture/minio", accessKey: "vaelen", secretKey: "fixture-minio-secret"))
+            return
+        }
+        await performServiceCommand("Starting MinIO…") { client in _ = try await client.minioStart() }
+    }
+    func stopMinIO() async {
+        if isSettingsFixture {
+            if settingsFixtureOperationFailure { serviceError = "Fixture: stop failed; Core state is unchanged."; return }
+            serviceError = nil
+            updateFixturePackages(minio: MinIOStatus(state: .stopped, health: "stopped", installedVersion: MinIOModule.defaultVersion, pid: nil, s3Port: VaelenNetworkPorts.minioS3, consolePort: VaelenNetworkPorts.minioConsole, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.minioS3)", consoleURL: "http://127.0.0.1:\(VaelenNetworkPorts.minioConsole)", dataDirectory: "/fixture/minio/data", logPath: "/fixture/minio.log", executablePath: "/fixture/minio", accessKey: "vaelen", secretKey: "fixture-minio-secret"))
+            return
+        }
+        await performServiceCommand("Stopping MinIO…") { client in _ = try await client.minioStop() }
+    }
+    func removeMinIO(_ version: String) async {
+        if isSettingsFixture {
+            if settingsFixtureOperationFailure { serviceError = "Fixture: removal failed; Core inventory is unchanged."; return }
+            serviceError = nil
+            updateFixturePackages(minio: MinIOStatus(state: .notInstalled, health: "not-installed", installedVersion: nil, pid: nil, s3Port: VaelenNetworkPorts.minioS3, consolePort: VaelenNetworkPorts.minioConsole, endpoint: "http://127.0.0.1:\(VaelenNetworkPorts.minioS3)", consoleURL: "http://127.0.0.1:\(VaelenNetworkPorts.minioConsole)", dataDirectory: "/fixture/minio/data", logPath: "/fixture/minio.log", executablePath: "/fixture/minio", accessKey: "vaelen", secretKey: "fixture-minio-secret"))
+            return
+        }
+        await performServiceCommand("Removing MinIO package…") { client in _ = try await client.minioRemove(version) }
+    }
     func openMailpit() async { guard beginServiceOperation("Opening Mailpit…"), let client else { return }; do { let status = try await client.mailpitStatus(); guard status.state == .running else { throw NSError(domain: "Vaelen", code: 1, userInfo: [NSLocalizedDescriptionKey: "Mailpit is not healthy; start it before opening the UI."]) }; NSWorkspace.shared.open(URL(string: status.uiEndpoint)!); finishServiceOperation() } catch { finishServiceOperation(error: error.localizedDescription) } }
     func startRouting() async { await performServiceCommand("Starting Caddy…") { client in _ = try await client.routingStart() } }
     func stopRouting() async { await performServiceCommand("Stopping Caddy…") { client in _ = try await client.routingStop() } }
@@ -1611,6 +1807,63 @@ final class AppModel {
     func openProjectSite(_ report: ProjectEnvironmentReport) {
         guard let url = projectSiteURL(report) else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    func startCloudflareTunnel(project: ProjectWire, route: RouteIntent, allowedEmails: [String]) async {
+        if isSettingsFixture {
+            if settingsFixtureMode == "project-sharing" {
+                let scheme = route.route.tls == .local ? "https" : "http"
+                cloudflareTunnelStatus = CloudflareTunnelStatus(state: .running, projectPath: project.path, originURL: "\(scheme)://\(route.route.hostname)", publicURL: "https://fixture.trycloudflare.com", allowedEmails: allowedEmails, pid: 4242, logPath: "/fixture/cloudflare-tunnel.log")
+                cloudflareTunnelError = nil
+            } else {
+                cloudflareTunnelError = "Cloudflare sharing is simulated in this fixture."
+            }
+            return
+        }
+        guard !cloudflareTunnelInFlight, let client else {
+            return
+        }
+        cloudflareTunnelInFlight = true
+        cloudflareTunnelError = nil
+        let scheme = route.route.tls == .local ? "https" : "http"
+        cloudflareTunnelStatus = CloudflareTunnelStatus(state: .starting, projectPath: project.path, originURL: "\(scheme)://\(route.route.hostname)", publicURL: nil, allowedEmails: allowedEmails, pid: nil, logPath: "")
+        defer { cloudflareTunnelInFlight = false }
+        do { cloudflareTunnelStatus = try await client.cloudflareTunnelStart(projectPath: project.path, routeID: route.route.id, allowedEmails: allowedEmails) }
+        catch {
+            cloudflareTunnelStatus = try? await client.cloudflareTunnelStatus()
+            cloudflareTunnelError = error.localizedDescription
+        }
+    }
+
+    func stopCloudflareTunnel() async {
+        if isSettingsFixture {
+            cloudflareTunnelStatus = nil
+            return
+        }
+        guard !cloudflareTunnelInFlight, let client else {
+            return
+        }
+        cloudflareTunnelInFlight = true
+        cloudflareTunnelError = nil
+        defer { cloudflareTunnelInFlight = false }
+        do { cloudflareTunnelStatus = try await client.cloudflareTunnelStop() }
+        catch { cloudflareTunnelError = error.localizedDescription }
+    }
+
+    func refreshCloudflareTunnelStatus() async {
+        guard !isSettingsFixture, !cloudflareTunnelInFlight, let client else { return }
+        do {
+            cloudflareTunnelStatus = try await client.cloudflareTunnelStatus()
+            cloudflareTunnelError = nil
+        } catch {
+            cloudflareTunnelError = error.localizedDescription
+        }
+    }
+
+    func copyCloudflareTunnelURL() {
+        guard let value = cloudflareTunnelStatus?.publicURL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
     }
 
     func openProjectRoute(_ route: RouteIntent) {
@@ -2520,8 +2773,13 @@ final class AppModel {
             async let dnsTask = trackedIndependentCoreRead("DNS") { try await $0.dnsStatus() }
             async let mysqlTask = trackedIndependentCoreRead("MySQL") { try await $0.mysqlStatus() }
             async let mailpitTask = trackedIndependentCoreRead("Mailpit") { try await $0.mailpitStatus() }
+            async let meilisearchTask = trackedIndependentCoreRead("Meilisearch") { try await $0.meilisearchStatus() }
+            async let mariaDBTask = trackedIndependentCoreRead("MariaDB") { try await $0.mariaDBStatus() }
+            async let minioTask = trackedIndependentCoreRead("MinIO") { try await $0.minioStatus() }
+            async let typesenseTask = trackedIndependentCoreRead("Typesense") { try await $0.typesenseStatus() }
+            async let mongoDBTask = trackedIndependentCoreRead("MongoDB") { try await $0.mongoDBStatus() }
             async let portsTask = trackedIndependentCoreRead("standard-ports") { try await $0.portsStatus() }
-            let (php, routing, dns, mysql, mailpit, observedPorts) = await (phpTask, routingTask, dnsTask, mysqlTask, mailpitTask, portsTask)
+            let (php, routing, dns, mysql, mailpit, meilisearch, mariaDB, minio, typesense, mongoDB, observedPorts) = await (phpTask, routingTask, dnsTask, mysqlTask, mailpitTask, meilisearchTask, mariaDBTask, minioTask, typesenseTask, mongoDBTask, portsTask)
             guard generation == refreshGeneration else {
                 await refreshClient.disconnect()
                 return
@@ -2537,9 +2795,14 @@ final class AppModel {
                 projects = []; tls = nil; currentPorts = nil
             }
             state = .running(status, projects, php, routing, dns, tls, currentPorts, mysql, mailpit)
+            meilisearchStatus = meilisearch
+            mariaDBStatus = mariaDB
+            minioStatus = minio
+            typesenseStatus = typesense
+            mongoDBStatus = mongoDB
             startupServiceIssues = status.serviceIssues ?? [:]
-            let successCount = [php != nil, routing != nil, dns != nil, mysql != nil, mailpit != nil, observedPorts != nil].filter { $0 }.count
-            finishServiceReadinessCheck(CoreServiceReadiness.resolve(serviceIssues: startupServiceIssues, requiredReadCount: 6, completedReadCount: 6, successfulReadCount: successCount))
+            let successCount = [php != nil, routing != nil, dns != nil, mysql != nil, mailpit != nil, meilisearch != nil, mariaDB != nil, minio != nil, typesense != nil, mongoDB != nil, observedPorts != nil].filter { $0 }.count
+            finishServiceReadinessCheck(CoreServiceReadiness.resolve(serviceIssues: startupServiceIssues, requiredReadCount: 11, completedReadCount: 11, successfulReadCount: successCount))
             if serviceErrorService == "dns", Self.isAuthoritativelyHealthyDNS(dns) {
                 let supersededError = serviceError
                 serviceError = nil

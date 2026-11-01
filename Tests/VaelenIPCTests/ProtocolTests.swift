@@ -216,6 +216,26 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
     }
 
+    func testMeilisearchMethodsAndStatusResponseRoundTripThroughJSON() throws {
+        for method in [CoreMethod.meilisearchInstall, .meilisearchRemove, .meilisearchStart, .meilisearchStop, .meilisearchStatus] {
+            let request = IPCRequest(method: method)
+            XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(request)).knownMethod, method)
+        }
+        let status = MeilisearchStatus(state: .running, health: "healthy", installedVersion: "1.56.0", pid: 42, port: 7700, endpoint: "http://127.0.0.1:7700", dataDirectory: "/tmp/meili/data", executablePath: "/tmp/meili/meilisearch")
+        let response = IPCResponse(id: UUID(), result: .meilisearchStatus(MeilisearchStatusResult(meilisearch: status)))
+        XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
+    }
+
+    func testMinIOMethodsAndCredentialStatusRoundTripThroughJSON() throws {
+        for method in [CoreMethod.minioInstall, .minioRemove, .minioStart, .minioStop, .minioStatus] {
+            let request = IPCRequest(method: method, params: method == .minioInstall || method == .minioRemove ? .phpVersion(.init(version: MinIOModule.defaultVersion)) : nil)
+            XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(request)), request)
+        }
+        let status = MinIOStatus(state: .running, health: "healthy", installedVersion: MinIOModule.defaultVersion, pid: 42, s3Port: 9000, consolePort: 9001, endpoint: "http://127.0.0.1:9000", consoleURL: "http://127.0.0.1:9001", dataDirectory: "/tmp/minio/data", logPath: "/tmp/minio.log", executablePath: "/tmp/minio/minio", accessKey: "vaelen", secretKey: String(repeating: "a", count: 64))
+        let response = IPCResponse(id: UUID(), result: .minioStatus(.init(minio: status)))
+        XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
+    }
+
     func testStatusResponseRoundTripsThroughJSON() throws {
         let response = IPCResponse(
             id: UUID(),
@@ -270,6 +290,7 @@ final class ProtocolTests: XCTestCase {
         let response = IPCResponse(id: UUID(), result: .routeAssociation(.init(route: route, state: .associated)))
         XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
     }
+
     func testProjectLogRequestsAndResponsesRoundTripThroughJSON() throws {
         let sources = IPCRequest(method: .logsProjectSources, params: .logsProjectSources(.init(projectPath: "/tmp/shop")))
         XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(sources)), sources)
@@ -285,6 +306,7 @@ final class ProtocolTests: XCTestCase {
         let response = IPCResponse(id: UUID(), result: .projectLogs(.init(projectLogs: [CoreLogEntry(id: "project:/tmp/shop:storage/logs/laravel.log", title: "Shop · storage/logs/laravel.log", service: "Project", status: .available, sizeBytes: 20, projectPath: "/tmp/shop", relativePath: "storage/logs/laravel.log")])))
         XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
     }
+
     func testProjectDevProcessRequestAndResultRoundTripThroughJSON() throws {
         let request = IPCRequest(method: .projectDevProcess, params: .projectDevProcess(.init(selector: "Shop", workingDirectory: "/tmp/shop", command: .queueWorker, action: .start)))
         XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(request)), request)

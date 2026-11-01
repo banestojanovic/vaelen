@@ -97,10 +97,10 @@ private struct LocalProxyHealthPresentation {
 }
 
 private enum ManagedSettingsService: String, CaseIterable, Identifiable, Hashable {
-    case mysql = "MySQL", mailpit = "Mailpit", caddy = "Caddy", dns = ".test Domains", https = "Local HTTPS", ports = "Standard Ports", serviceData = "Service Data"
+    case mysql = "MySQL", mailpit = "Mailpit", meilisearch = "Meilisearch", mariaDB = "MariaDB", minio = "MinIO", typesense = "Typesense", mongoDB = "MongoDB", caddy = "Caddy", dns = ".test Domains", https = "Local HTTPS", ports = "Standard Ports", serviceData = "Service Data"
     var id: String { rawValue }
     var symbol: String {
-        switch self { case .mysql: "cylinder.split.1x2.fill"; case .mailpit: "envelope.fill"; case .caddy: "globe"; case .dns: "network"; case .https: "lock.shield"; case .ports: "cable.connector"; case .serviceData: "externaldrive.badge.timemachine" }
+        switch self { case .mysql: "cylinder.split.1x2.fill"; case .mailpit: "envelope.fill"; case .meilisearch: "magnifyingglass"; case .mariaDB: "cylinder.split.1x2"; case .minio: "externaldrive.fill"; case .typesense: "magnifyingglass.circle.fill"; case .mongoDB: "cylinder.split.1x2"; case .caddy: "globe"; case .dns: "network"; case .https: "lock.shield"; case .ports: "cable.connector"; case .serviceData: "externaldrive.badge.timemachine" }
     }
 }
 
@@ -116,6 +116,10 @@ struct ServicesSettingsView: View {
     @State private var selectedBackupInstanceID: String?
     @State private var backupDestinationFolder: URL?
     @State private var restoreBundleURL: URL?
+    @State private var scoutSettingsCopied = false
+    @State private var typesenseSettingsCopied = false
+    @State private var mongoDBSettingsCopied = false
+    @State private var minioSettingsCopied = false
 
     private var observation: (CoreStatusResponse, PHPVersionsResult?, RouterStatus?, DNSStatus?, TLSStatus?, StandardPortsStatus?, MySQLStatus?, MailpitStatus?)? {
         if case .running(let status, _, let php, let routing, let dns, let tls, let ports, let mysql, let mailpit) = model.state {
@@ -164,7 +168,7 @@ struct ServicesSettingsView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         Text(stateLine).font(.caption).foregroundStyle(model.refreshError == nil ? Color.secondary : Color.orange)
                             .fixedSize(horizontal: false, vertical: true)
-                        if available { availableDetail } else { installedDetail }
+                        Group { if available { availableDetail } else { installedDetail } }.id(selected)
                         if let operation = model.serviceOperation {
                             Label(operation, systemImage: "arrow.triangle.2.circlepath").font(.caption).foregroundStyle(.secondary)
                         }
@@ -246,23 +250,23 @@ struct ServicesSettingsView: View {
     }
 
     private var unknownPackages: [ManagedSettingsService] {
-        [.mysql, .mailpit].filter { packageState($0) == .unknown || packageState($0) == .pending }
+        [.mysql, .mailpit, .meilisearch, .mariaDB, .minio, .typesense, .mongoDB].filter { packageState($0) == .unknown || packageState($0) == .pending }
     }
     private var listServices: [ManagedSettingsService] {
         available ? availablePackages : installedPackages + unknownPackages + builtInCapabilities
     }
 
     private var installedPackages: [ManagedSettingsService] {
-        [.mysql, .mailpit].filter { packageState($0) == .installed }
+        [.mysql, .mailpit, .meilisearch, .mariaDB, .minio, .typesense, .mongoDB].filter { packageState($0) == .installed }
     }
 
     private var availablePackages: [ManagedSettingsService] {
-        [.mysql, .mailpit].filter { packageState($0) == .available }
+        [.mysql, .mailpit, .meilisearch, .mariaDB, .minio, .typesense, .mongoDB].filter { packageState($0) == .available }
     }
 
     private var builtInCapabilities: [ManagedSettingsService] { [.caddy, .dns, .https, .ports] }
     private var packageCount: SettingsInventoryCount {
-        let states = [packageState(.mysql), packageState(.mailpit)]
+        let states = [packageState(.mysql), packageState(.mailpit), packageState(.meilisearch), packageState(.mariaDB), packageState(.minio), packageState(.typesense), packageState(.mongoDB)]
         return SettingsInventoryCount(
             confirmedInstalledPackages: states.filter { $0 == .installed }.count,
             confirmedAvailablePackages: states.filter { $0 == .available }.count,
@@ -273,17 +277,17 @@ struct ServicesSettingsView: View {
     }
     private var packageInventoryKnown: Bool { packageCount.unknownPackages == 0 && packageCount.pendingPackages == 0 }
     private var packageInventoryPending: Bool {
-        isConnecting || model.isServiceReadPending("MySQL") || model.isServiceReadPending("Mailpit")
+        isConnecting || model.isServiceReadPending("MySQL") || model.isServiceReadPending("Mailpit") || model.isServiceReadPending("Meilisearch") || model.isServiceReadPending("MariaDB") || model.isServiceReadPending("MinIO") || model.isServiceReadPending("Typesense") || model.isServiceReadPending("MongoDB")
     }
     private var inventoryKey: String {
-        "\(packageState(.mysql)):\(packageState(.mailpit)):\(model.isServiceReadPending("MySQL")):\(model.isServiceReadPending("Mailpit"))"
+        "\(packageState(.mysql)):\(packageState(.mailpit)):\(packageState(.meilisearch)):\(packageState(.mariaDB)):\(packageState(.minio)):\(packageState(.typesense)):\(packageState(.mongoDB)):\(model.isServiceReadPending("MySQL")):\(model.isServiceReadPending("Mailpit")):\(model.isServiceReadPending("Meilisearch")):\(model.isServiceReadPending("MariaDB")):\(model.isServiceReadPending("MinIO")):\(model.isServiceReadPending("Typesense")):\(model.isServiceReadPending("MongoDB"))"
     }
     private func countLabel(for availableTab: Bool) -> String {
         let label = packageCount.label(for: availableTab ? .available : .installed)
         return packageInventoryPending && !label.contains("checking") ? "\(label) · checking" : label
     }
     private func reconcileSelectionAfterInventoryChange() {
-        guard selected == .mysql || selected == .mailpit else { return }
+        guard selected == .mysql || selected == .mailpit || selected == .meilisearch || selected == .mariaDB || selected == .minio || selected == .typesense || selected == .mongoDB else { return }
         guard !selectedPackageReadPending else { return }
         let state = packageState(selected)
         guard state == .installed || state == .available else { return }
@@ -293,6 +297,26 @@ struct ServicesSettingsView: View {
         available = decision.tab == .available
     }
     private func packageState(_ service: ManagedSettingsService) -> ManagedPackageInventoryState {
+        if service == .mariaDB {
+            let pending = model.isServiceReadPending("MariaDB")
+            return .classify(coreState: model.mariaDBStatus?.state.rawValue, installedVersion: model.mariaDBStatus?.installedVersion, readPending: pending || isConnecting)
+        }
+        if service == .typesense {
+            let pending = model.isServiceReadPending("Typesense")
+            return .classify(coreState: model.typesenseStatus?.state.rawValue, installedVersion: model.typesenseStatus?.installedVersion, readPending: pending || isConnecting)
+        }
+        if service == .mongoDB {
+            let pending = model.isServiceReadPending("MongoDB")
+            return .classify(coreState: model.mongoDBStatus?.state.rawValue, installedVersion: model.mongoDBStatus?.installedVersion, readPending: pending || isConnecting)
+        }
+        if service == .minio {
+            let pending = model.isServiceReadPending("MinIO")
+            return .classify(coreState: model.minioStatus?.state.rawValue, installedVersion: model.minioStatus?.installedVersion, readPending: pending || isConnecting)
+        }
+        if service == .meilisearch {
+            let pending = model.isServiceReadPending("Meilisearch")
+            return .classify(coreState: model.meilisearchStatus?.state.rawValue, installedVersion: model.meilisearchStatus?.installedVersion, readPending: pending || isConnecting)
+        }
         let pending = model.isServiceReadPending(service == .mysql ? "MySQL" : "Mailpit")
         guard let observed = observation else { return .classify(coreState: nil, installedVersion: nil, readPending: pending || isConnecting) }
         if service == .mysql {
@@ -301,7 +325,7 @@ struct ServicesSettingsView: View {
         return .classify(coreState: observed.7?.state.rawValue, installedVersion: observed.7?.installedVersion, readPending: pending)
     }
     private var selectedPackageReadPending: Bool {
-        (selected == .mysql || selected == .mailpit) &&
+        (selected == .mysql || selected == .mailpit || selected == .meilisearch || selected == .mariaDB || selected == .minio || selected == .typesense || selected == .mongoDB) &&
             (isConnecting || model.isServiceReadPending(readKey(selected)))
     }
     private var inventoryNote: some View {
@@ -343,7 +367,7 @@ struct ServicesSettingsView: View {
             let count = backupEntries.count
             return count == 0 ? "Back up or restore MySQL, PostgreSQL, and Valkey data" : "\(count) backup-supported service instances"
         }
-        if service == .mysql || service == .mailpit {
+        if service == .mysql || service == .mailpit || service == .meilisearch || service == .mariaDB || service == .minio || service == .mongoDB {
             switch packageState(service) {
             case .pending: return "Checking package state…"
             case .unknown: return "Package state unknown · no package action"
@@ -358,6 +382,11 @@ struct ServicesSettingsView: View {
         switch service {
         case .mysql: guard let s = o.6 else { return readPending("MySQL") }; return mysqlSummary(s)
         case .mailpit: guard let s = o.7 else { return readPending("Mailpit") }; return "\(s.installedVersion ?? "Mailpit") · \(s.state.rawValue)"
+        case .meilisearch: guard let s = model.meilisearchStatus else { return readPending("Meilisearch") }; return "\(s.installedVersion ?? "Meilisearch") · \(s.state.rawValue)"
+        case .mariaDB: guard let s = model.mariaDBStatus else { return readPending("MariaDB") }; return "\(s.installedVersion ?? "MariaDB") · \(s.state.rawValue)"
+        case .minio: guard let s = model.minioStatus else { return readPending("MinIO") }; return "\(s.installedVersion ?? "MinIO") · \(s.state.rawValue)"
+        case .typesense: guard let s = model.typesenseStatus else { return readPending("Typesense") }; return "\(s.installedVersion ?? "Typesense") · \(s.state.rawValue)"
+        case .mongoDB: guard let s = model.mongoDBStatus else { return readPending("MongoDB") }; return "\(s.installedVersion ?? "MongoDB") · \(s.state.rawValue)"
         case .caddy: guard let s = o.2 else { return readPending("routing") }; return "\(s.providerVersion ?? "Caddy") · \(s.state == .running && s.health == .healthy ? "Running" : s.state == .stopped ? "Stopped" : "Needs attention")"
         case .dns: guard let s = o.3 else { return readPending("DNS") }; return "Capability · \(dnsPresentation(s).title)"
         case .https: guard let s = o.4 else { return readPending("TLS") }; return "Capability · \(TLSTrustControlPresentation(s).title)"
@@ -378,7 +407,7 @@ struct ServicesSettingsView: View {
     }
     private func ifConnecting(_ state: AppModel.State) -> Bool { if case .connecting = state { true } else { false } }
     private func readKey(_ service: ManagedSettingsService) -> String {
-        switch service { case .mysql: "MySQL"; case .mailpit: "Mailpit"; case .caddy: "routing"; case .dns: "DNS"; case .https: "TLS"; case .ports: "standard-ports"; case .serviceData: "service-data-backup" }
+        switch service { case .mysql: "MySQL"; case .mailpit: "Mailpit"; case .meilisearch: "Meilisearch"; case .mariaDB: "MariaDB"; case .minio: "MinIO"; case .typesense: "Typesense"; case .mongoDB: "MongoDB"; case .caddy: "routing"; case .dns: "DNS"; case .https: "TLS"; case .ports: "standard-ports"; case .serviceData: "service-data-backup" }
     }
     private func readPending(_ key: String) -> String { model.isServiceReadPending(key) || isConnecting ? "Checking status…" : "State unavailable" }
     private func mysqlSummary(_ s: MySQLStatus) -> String {
@@ -388,14 +417,19 @@ struct ServicesSettingsView: View {
     @ViewBuilder private var installedDetail: some View {
         if selected == .serviceData {
             serviceDataBackupDetail
-        } else if selectedPackageReadPending || ((selected == .mysql || selected == .mailpit) && packageState(selected) == .pending) {
+        } else if selectedPackageReadPending || ((selected == .mysql || selected == .mailpit || selected == .meilisearch || selected == .mariaDB || selected == .minio || selected == .typesense || selected == .mongoDB) && packageState(selected) == .pending) {
             inventoryDetail(title: selected.rawValue, pending: true)
-        } else if (selected == .mysql || selected == .mailpit), packageState(selected) == .unknown {
+        } else if (selected == .mysql || selected == .mailpit || selected == .meilisearch || selected == .mariaDB || selected == .minio || selected == .typesense || selected == .mongoDB), packageState(selected) == .unknown {
             inventoryDetail(title: selected.rawValue, pending: false)
         } else if let o = observation, !model.isServiceReadPending(readKey(selected)), !isConnecting {
             switch selected {
             case .mysql: if let s = o.6 { mysqlDetail(s) } else { unavailableDetail("MySQL") }
             case .mailpit: if let s = o.7 { mailpitDetail(s) } else { unavailableDetail("Mailpit") }
+            case .meilisearch: if let s = model.meilisearchStatus { meilisearchDetail(s) } else { unavailableDetail("Meilisearch") }
+            case .mariaDB: if let s = model.mariaDBStatus { mariaDBDetail(s) } else { unavailableDetail("MariaDB") }
+            case .minio: if let s = model.minioStatus { minioDetail(s) } else { unavailableDetail("MinIO") }
+            case .typesense: if let s = model.typesenseStatus { typesenseDetail(s) } else { unavailableDetail("Typesense") }
+            case .mongoDB: if let s = model.mongoDBStatus { mongoDBDetail(s) } else { unavailableDetail("MongoDB") }
             case .caddy: if let s = o.2 { caddyDetail(s) } else { unavailableDetail("Caddy") }
             case .dns: if let s = o.3 { dnsDetail(s) } else { unavailableDetail("DNS") }
             case .https: if let s = o.4 { tlsDetail(s) } else { unavailableDetail("Local HTTPS") }
@@ -438,20 +472,65 @@ struct ServicesSettingsView: View {
             }
         } else {
             serviceHeader(selected, state: "Available")
-            Text(selected == .mysql ? "Install a managed MySQL server for local project databases." : "Capture local development email without sending it externally.")
+            Text(availableDescription(selected))
                 .foregroundStyle(.secondary)
             SettingsInsetCard {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Install details").font(.headline)
-                    detailRows(selected == .mysql
-                        ? [("Package", observation?.6?.selectedVersion ?? observation?.6?.installedVersion ?? "Verified MySQL release"), ("Configuration", "Managed by Vaelen Core"), ("Data", "Created only by explicit initialization; preserved across updates")]
-                        : [("Package", observation?.7?.installedVersion ?? "Verified Mailpit release"), ("License", "MIT"), ("Data", "Local message database; retained across restarts")])
+                    detailRows(availableInstallRows(selected))
                 }
             }
             Button("Install \(selected.rawValue)", systemImage: "arrow.down.circle.fill") {
-                if selected == .mysql { Task { await model.installMySQL() } } else { Task { await model.installMailpit() } }
+                switch selected {
+                case .mysql: Task { await model.installMySQL() }
+                case .mailpit: Task { await model.installMailpit() }
+                case .meilisearch: Task { await model.installMeilisearch() }
+                case .mariaDB: Task { await model.installMariaDB() }
+                case .minio: Task { await model.installMinIO() }
+                case .typesense: Task { await model.installTypesense() }
+                case .mongoDB: Task { await model.installMongoDB() }
+                default: break
+                }
             }.buttonStyle(.borderedProminent).tint(.accentColor).disabled(model.serviceOperation != nil)
             Text("Only the package is installed. Starting the service is a separate action; existing project data is preserved.").font(.caption).foregroundStyle(.secondary)
+            if selected == .minio {
+                Label("The MinIO Community source repository is archived. This pinned release does not receive upstream security updates; use it for local development only.", systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func availableDescription(_ service: ManagedSettingsService) -> String {
+        switch service {
+        case .mysql: "Install a managed MySQL server for local project databases."
+        case .mailpit: "Capture local development email without sending it externally."
+        case .meilisearch: "Install Meilisearch for Laravel Scout and local full-text search."
+        case .mariaDB: "Install a Vaelen-managed MariaDB server for local development databases."
+        case .minio: "Build the MinIO Community server from pinned source for local S3-compatible object storage."
+        case .typesense: "Install Typesense for Laravel Scout and local typo-tolerant search."
+        case .mongoDB: "Install MongoDB Community Server for local document database development."
+        default: "Choose a supported component to install."
+        }
+    }
+
+    private func availableInstallRows(_ service: ManagedSettingsService) -> [(String, String)] {
+        switch service {
+        case .mysql:
+            [("Package", observation?.6?.selectedVersion ?? observation?.6?.installedVersion ?? "Verified MySQL release"), ("Configuration", "Managed by Vaelen Core"), ("Data", "Created only by explicit initialization; preserved across updates")]
+        case .mailpit:
+            [("Package", observation?.7?.installedVersion ?? "Verified Mailpit release"), ("License", "MIT"), ("Data", "Local message database; retained across restarts")]
+        case .mariaDB:
+            [("Package", MariaDBModule.defaultVersion), ("Architecture", "Apple silicon · macOS 15 or later"), ("Endpoint", "127.0.0.1:3307"), ("Data", "Vaelen-managed data remains when the package is removed")]
+        case .meilisearch:
+            [("Package", MeilisearchModule.defaultVersion), ("License", "MIT community build"), ("Endpoint", "127.0.0.1:7700"), ("Data", "Managed index data is retained when the package is removed")]
+        case .typesense:
+            [("Package", TypesenseModule.defaultVersion), ("License", "GPL-3.0"), ("Endpoint", "127.0.0.1:8108"), ("Data", "Managed index data is retained when the package is removed")]
+        case .mongoDB:
+            [("Package", MongoDBModule.defaultVersion), ("License", MongoDBModule.manifest.license), ("Architecture", "Apple silicon · macOS 14 or later"), ("Endpoint", "127.0.0.1:27017"), ("Data", "Database files and logs are retained when the package is removed")]
+        case .minio:
+            [("Package", MinIOModule.defaultVersion), ("Build toolchain", "Go \(MinIOManifest.community2025_10_15.goVersion) · checksum verified"), ("S3 API", "127.0.0.1:9000"), ("Console", "127.0.0.1:9001"), ("Data", "Retained when the package is removed")]
+        default:
+            []
         }
     }
 
@@ -728,6 +807,211 @@ struct ServicesSettingsView: View {
         }
     }
 
+    private func meilisearchDetail(_ s: MeilisearchStatus) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            serviceHeader(.meilisearch, state: "\(s.state.rawValue) · \(s.health)")
+            HStack {
+                switch s.state {
+                case .notInstalled:
+                    Button("Install Meilisearch", systemImage: "arrow.down.circle.fill") { Task { await model.installMeilisearch() } }.buttonStyle(.borderedProminent)
+                case .running:
+                    Button("Stop Meilisearch", systemImage: "stop.fill") { confirmation = .stopMeilisearch }.buttonStyle(.bordered)
+                case .installed, .stopped:
+                    Button("Start Meilisearch", systemImage: "play.fill") { Task { await model.startMeilisearch() } }.buttonStyle(.borderedProminent)
+                case .unhealthy where s.pid != nil:
+                    Button("Stop Meilisearch", systemImage: "stop.fill") { confirmation = .stopMeilisearch }.buttonStyle(.bordered)
+                case .unhealthy, .conflict:
+                    EmptyView()
+                }
+                Button(scoutSettingsCopied ? "Copied Scout .env" : "Copy Scout .env", systemImage: scoutSettingsCopied ? "checkmark" : "doc.on.doc") { copyScoutSettings() }.buttonStyle(.bordered)
+                Spacer()
+                if let version = s.installedVersion, [.running, .stopped, .installed].contains(s.state) {
+                    Menu("More", systemImage: "ellipsis") {
+                        Button("Remove Meilisearch Package…", systemImage: "trash", role: .destructive) { confirmation = .removeMeilisearch(version) }
+                            .settingsDestructiveTint()
+                            .disabled(model.serviceOperation != nil)
+                    }
+                }
+            }
+            if s.state == .conflict || s.state == .unhealthy { attention("Meilisearch health is \(s.health). Review the local port owner before retrying.") }
+            SettingsInsetCard {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("Laravel Scout connection").font(.headline)
+                    detailRows([("Endpoint", s.endpoint), ("Package", s.installedVersion ?? "Not installed"), ("Observed", "\(s.state.rawValue) · \(s.health)"), ("Index data", s.dataDirectory)])
+                    Text("SCOUT_DRIVER=meilisearch\nMEILISEARCH_HOST=\(s.endpoint)")
+                        .font(.caption.monospaced()).textSelection(.enabled)
+                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(nsColor: .textBackgroundColor).opacity(0.7), in: RoundedRectangle(cornerRadius: 7))
+                    Text("Vaelen binds to localhost. The Meilisearch development environment does not require an API key.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func copyScoutSettings() {
+        guard let status = model.meilisearchStatus else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("SCOUT_DRIVER=meilisearch\nMEILISEARCH_HOST=\(status.endpoint)", forType: .string)
+        scoutSettingsCopied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { scoutSettingsCopied = false }
+    }
+
+    private func typesenseDetail(_ s: TypesenseStatus) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            serviceHeader(.typesense, state: "\(s.state.rawValue) · \(s.health)")
+            HStack {
+                switch s.state {
+                case .notInstalled: Button("Install Typesense", systemImage: "arrow.down.circle.fill") { Task { await model.installTypesense() } }.buttonStyle(.borderedProminent)
+                case .running: Button("Stop Typesense", systemImage: "stop.fill") { confirmation = .stopTypesense }.buttonStyle(.bordered)
+                case .installed, .stopped: Button("Start Typesense", systemImage: "play.fill") { Task { await model.startTypesense() } }.buttonStyle(.borderedProminent)
+                case .unhealthy where s.pid != nil: Button("Stop Typesense", systemImage: "stop.fill") { confirmation = .stopTypesense }.buttonStyle(.bordered)
+                case .unhealthy, .conflict: EmptyView()
+                }
+                Button(typesenseSettingsCopied ? "Copied Scout .env" : "Copy Scout .env", systemImage: typesenseSettingsCopied ? "checkmark" : "doc.on.doc") { copyTypesenseSettings(s) }.buttonStyle(.bordered)
+                Spacer()
+                if let version = s.installedVersion, [.running, .stopped, .installed].contains(s.state) {
+                    Menu("More", systemImage: "ellipsis") { Button("Remove Typesense Package…", systemImage: "trash", role: .destructive) { confirmation = .removeTypesense(version) }.settingsDestructiveTint().disabled(model.serviceOperation != nil) }
+                }
+            }
+            if s.state == .conflict || s.state == .unhealthy { attention("Typesense health is \(s.health). Review the local port owner before retrying.") }
+            SettingsInsetCard {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("Laravel Scout connection").font(.headline)
+                    detailRows([("Endpoint", s.endpoint), ("Package", s.installedVersion ?? "Not installed"), ("Observed", "\(s.state.rawValue) · \(s.health)"), ("Index data", s.dataDirectory)])
+                    Text(verbatim: "SCOUT_DRIVER=typesense\nTYPESENSE_API_KEY=\(s.apiKey)\nTYPESENSE_HOST=127.0.0.1\nTYPESENSE_PORT=\(s.port)\nTYPESENSE_PROTOCOL=http")
+                        .font(.caption.monospaced()).textSelection(.enabled).padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(nsColor: .textBackgroundColor).opacity(0.7), in: RoundedRectangle(cornerRadius: 7))
+                    Text("Typesense is bound to localhost. Its generated admin key is stored with owner-only permissions.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func copyTypesenseSettings(_ status: TypesenseStatus) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("SCOUT_DRIVER=typesense\nTYPESENSE_API_KEY=\(status.apiKey)\nTYPESENSE_HOST=127.0.0.1\nTYPESENSE_PORT=\(status.port)\nTYPESENSE_PROTOCOL=http", forType: .string)
+        typesenseSettingsCopied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { typesenseSettingsCopied = false }
+    }
+
+    private func mongoDBDetail(_ status: MongoDBStatus) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            serviceHeader(.mongoDB, state: "\(status.state.rawValue) · \(status.health)")
+            HStack {
+                switch status.state {
+                case .notInstalled: Button("Install MongoDB", systemImage: "arrow.down.circle.fill") { Task { await model.installMongoDB() } }.buttonStyle(.borderedProminent)
+                case .running: Button("Stop MongoDB", systemImage: "stop.fill") { confirmation = .stopMongoDB }.buttonStyle(.bordered)
+                case .installed, .stopped: Button("Start MongoDB", systemImage: "play.fill") { Task { await model.startMongoDB() } }.buttonStyle(.borderedProminent)
+                case .unhealthy where status.pid != nil: Button("Stop MongoDB", systemImage: "stop.fill") { confirmation = .stopMongoDB }.buttonStyle(.bordered)
+                case .unhealthy, .conflict: EmptyView()
+                }
+                if let version = status.installedVersion {
+                    Menu("More", systemImage: "ellipsis") {
+                        Button("Remove MongoDB Package…", systemImage: "trash", role: .destructive) { confirmation = .removeMongoDB(version) }
+                            .settingsDestructiveTint().disabled(model.serviceOperation != nil)
+                    }
+                }
+            }.disabled(model.serviceOperation != nil)
+            if status.state == .conflict || status.state == .unhealthy { attention("MongoDB health is \(status.health). Review the local port owner before retrying.") }
+            SettingsInsetCard {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("MongoDB connection").font(.headline)
+                    detailRows([("Endpoint", status.endpoint), ("Package", status.installedVersion ?? "Not installed"), ("Observed", "\(status.state.rawValue) · \(status.health)"), ("Database files", status.dataDirectory)])
+                    Text(verbatim: "MONGODB_URI=\(status.endpoint)/<database>")
+                        .font(.caption.monospaced()).textSelection(.enabled).padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(nsColor: .textBackgroundColor).opacity(0.7), in: RoundedRectangle(cornerRadius: 7))
+                    Button(mongoDBSettingsCopied ? "Copied MongoDB URI" : "Copy MongoDB URI", systemImage: mongoDBSettingsCopied ? "checkmark" : "doc.on.doc") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(status.endpoint, forType: .string)
+                        mongoDBSettingsCopied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { mongoDBSettingsCopied = false }
+                    }.buttonStyle(.bordered)
+                    Text("Vaelen binds MongoDB to localhost without authentication for local development. Choose a database name in your application URI. Database files and logs remain when the package is removed.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func mariaDBDetail(_ s: MariaDBStatus) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            serviceHeader(.mariaDB, state: "\(s.state.rawValue) · \(s.health)")
+            HStack {
+                switch s.state {
+                case .notInstalled: Button("Install MariaDB", systemImage: "arrow.down.circle.fill") { Task { await model.installMariaDB() } }.buttonStyle(.borderedProminent)
+                case .running: Button("Stop MariaDB", systemImage: "stop.fill") { confirmation = .stopMariaDB }.buttonStyle(.bordered)
+                case .installed, .stopped: Button("Start MariaDB", systemImage: "play.fill") { Task { await model.startMariaDB() } }.buttonStyle(.borderedProminent)
+                case .unhealthy where s.pid != nil: Button("Stop MariaDB", systemImage: "stop.fill") { confirmation = .stopMariaDB }.buttonStyle(.bordered)
+                case .unhealthy, .conflict: EmptyView()
+                }
+                Spacer()
+                if let version = s.installedVersion, [.running, .stopped, .installed].contains(s.state) {
+                    Menu("More", systemImage: "ellipsis") { Button("Remove MariaDB Package…", systemImage: "trash", role: .destructive) { confirmation = .removeMariaDB(version) }.settingsDestructiveTint().disabled(model.serviceOperation != nil) }
+                }
+            }
+            if s.state == .conflict || s.state == .unhealthy { attention("MariaDB health is \(s.health). Review the local port owner before retrying.") }
+            SettingsInsetCard {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("Local database connection").font(.headline)
+                    detailRows([("Package", s.installedVersion ?? "Not installed"), ("Host", "127.0.0.1"), ("Port", String(s.port)), ("User", "root"), ("Data", s.dataDirectory), ("Log", s.logPath)])
+                    Text("DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=\(String(s.port))").font(.caption.monospaced()).textSelection(.enabled).padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Color(nsColor: .textBackgroundColor).opacity(0.7), in: RoundedRectangle(cornerRadius: 7))
+                    Text("MariaDB binds to localhost. Vaelen installs and runs this package without requiring Homebrew.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func minioDetail(_ s: MinIOStatus) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            serviceHeader(.minio, state: "\(s.state.rawValue) · \(s.health)")
+            HStack {
+                switch s.state {
+                case .notInstalled:
+                    Button("Build MinIO", systemImage: "hammer.fill") { Task { await model.installMinIO() } }.buttonStyle(.borderedProminent)
+                case .running:
+                    Button("Stop MinIO", systemImage: "stop.fill") { confirmation = .stopMinIO }.buttonStyle(.bordered)
+                    Button("Open Console", systemImage: "safari") { if let url = URL(string: s.consoleURL) { NSWorkspace.shared.open(url) } }.buttonStyle(.bordered)
+                case .installed, .stopped:
+                    Button("Start MinIO", systemImage: "play.fill") { Task { await model.startMinIO() } }.buttonStyle(.borderedProminent)
+                case .unhealthy where s.pid != nil:
+                    Button("Stop MinIO", systemImage: "stop.fill") { confirmation = .stopMinIO }.buttonStyle(.bordered)
+                case .unhealthy, .conflict:
+                    EmptyView()
+                }
+                Button(minioSettingsCopied ? "Copied S3 settings" : "Copy Laravel S3 settings", systemImage: minioSettingsCopied ? "checkmark" : "doc.on.doc") { copyMinIOSettings(s) }.buttonStyle(.bordered).disabled(s.accessKey == nil || s.secretKey == nil)
+                Spacer()
+                if let version = s.installedVersion, [.running, .stopped, .installed].contains(s.state) {
+                    Menu("More", systemImage: "ellipsis") {
+                        Button("Remove MinIO Package…", systemImage: "trash", role: .destructive) { confirmation = .removeMinIO(version) }.settingsDestructiveTint().disabled(model.serviceOperation != nil)
+                    }
+                }
+            }
+            if s.state == .conflict || s.state == .unhealthy { attention("MinIO health is \(s.health). Review ports 9000 and 9001 before retrying.") }
+            SettingsInsetCard {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("Local S3-compatible object storage").font(.headline)
+                    detailRows([("S3 endpoint", s.endpoint), ("Console", s.consoleURL), ("Access key", s.accessKey ?? "Available after first start"), ("Secret key", s.secretKey ?? "Available after first start"), ("Package", s.installedVersion ?? "Not installed"), ("Object data", s.dataDirectory), ("Log", s.logPath)])
+                    Text("AWS_ACCESS_KEY_ID=\(s.accessKey ?? "<access-key>")\nAWS_SECRET_ACCESS_KEY=\(s.secretKey ?? "<secret-key>")\nAWS_DEFAULT_REGION=us-east-1\nAWS_BUCKET=your-bucket\nAWS_USE_PATH_STYLE_ENDPOINT=true\nAWS_ENDPOINT=\(s.endpoint)")
+                        .font(.caption.monospaced()).textSelection(.enabled).padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(nsColor: .textBackgroundColor).opacity(0.7), in: RoundedRectangle(cornerRadius: 7))
+                    Text("Create a bucket in the MinIO Console before using the Laravel settings. Credentials are stored in Vaelen support data with owner-only permissions. Object data and credentials remain when the package is removed.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Label("The MinIO Community source repository is archived. This pinned release does not receive upstream security updates; use it for local development only.", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func copyMinIOSettings(_ status: MinIOStatus) {
+        guard let accessKey = status.accessKey, let secretKey = status.secretKey else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("AWS_ACCESS_KEY_ID=\(accessKey)\nAWS_SECRET_ACCESS_KEY=\(secretKey)\nAWS_DEFAULT_REGION=us-east-1\nAWS_BUCKET=your-bucket\nAWS_USE_PATH_STYLE_ENDPOINT=true\nAWS_ENDPOINT=\(status.endpoint)", forType: .string)
+        minioSettingsCopied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { minioSettingsCopied = false }
+    }
+
     private func caddyDetail(_ s: RouterStatus) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             serviceHeader(.caddy, state: "\(s.state) · \(s.health)")
@@ -819,7 +1103,7 @@ struct ServicesSettingsView: View {
     private func serviceSubtitle(_ service: ManagedSettingsService, state: String) -> String {
         if service == .mysql, let version = state.split(separator: "·").first?.trimmingCharacters(in: .whitespaces), !version.isEmpty { return "MySQL \(version) · Managed by Vaelen" }
         return switch service {
-        case .mysql, .mailpit: "Managed by Vaelen Core"
+        case .mysql, .mailpit, .meilisearch, .mariaDB, .minio, .typesense, .mongoDB: "Managed by Vaelen Core"
         case .caddy: "Local project site routing · Caddy"
         case .dns: "Owned responder · local .test domains"
         case .https: "Vaelen local certificate authority"
@@ -888,6 +1172,16 @@ struct ServicesSettingsView: View {
         case "mysql-initialize": Task { await model.startMySQL() }
         case "mailpit-stop": Task { await model.stopMailpit() }
         case "mailpit-remove": if let version = action.version { Task { await model.removeMailpit(version) } }
+        case "meilisearch-stop": Task { await model.stopMeilisearch() }
+        case "meilisearch-remove": if let version = action.version { Task { await model.removeMeilisearch(version) } }
+        case "mariadb-stop": Task { await model.stopMariaDB() }
+        case "mariadb-remove": if let version = action.version { Task { await model.removeMariaDB(version) } }
+        case "minio-stop": Task { await model.stopMinIO() }
+        case "minio-remove": if let version = action.version { Task { await model.removeMinIO(version) } }
+        case "typesense-stop": Task { await model.stopTypesense() }
+        case "typesense-remove": if let version = action.version { Task { await model.removeTypesense(version) } }
+        case "mongodb-stop": Task { await model.stopMongoDB() }
+        case "mongodb-remove": if let version = action.version { Task { await model.removeMongoDB(version) } }
         case "caddy-stop": Task { await model.stopRouting() }
         case "dns-stop", "dns-disable": Task { await model.stopDNS() }
         case "ports-disable": Task { await model.removeStandardPorts() }
@@ -926,9 +1220,19 @@ private struct ServiceConfirmation: Identifiable {
     }
     static func removeMySQL(_ version: String) -> Self { Self(id: "mysql-remove", title: "Remove MySQL package?", button: "Remove Package", message: "Vaelen will disable MySQL’s saved start intent, stop it safely if running, then remove only the verified Vaelen MySQL package. Your databases, configuration, and credentials are preserved.", version: version, destructive: true) }
     static func removeMailpit(_ version: String) -> Self { Self(id: "mailpit-remove", title: "Remove Mailpit package?", button: "Remove Package", message: "Vaelen will disable Mailpit’s saved start intent, stop it safely if running, then remove only the verified Vaelen Mailpit package. Your local inbox database and logs are preserved.", version: version, destructive: true) }
+    static func removeMariaDB(_ version: String) -> Self { Self(id: "mariadb-remove", title: "Remove MariaDB package?", button: "Remove Package", message: "Vaelen stops its owned MariaDB process and removes only the verified package. Your databases and logs are preserved.", version: version, destructive: true) }
+    static func removeMeilisearch(_ version: String) -> Self { Self(id: "meilisearch-remove", title: "Remove Meilisearch package?", button: "Remove Package", message: "Vaelen will stop its owned Meilisearch process, then remove only the verified package. Your index data and logs are preserved.", version: version, destructive: true) }
+    static func removeTypesense(_ version: String) -> Self { Self(id: "typesense-remove", title: "Remove Typesense package?", button: "Remove Package", message: "Vaelen stops its owned Typesense process and removes only the verified package. Your index data, API key, and logs are preserved.", version: version, destructive: true) }
+    static func removeMongoDB(_ version: String) -> Self { Self(id: "mongodb-remove", title: "Remove MongoDB package?", button: "Remove Package", message: "Vaelen stops its owned MongoDB process and removes only the verified package. Your database files and logs are preserved.", version: version, destructive: true) }
+    static func removeMinIO(_ version: String) -> Self { Self(id: "minio-remove", title: "Remove MinIO package?", button: "Remove Package", message: "Vaelen will stop its owned MinIO process and remove only the verified executable. Your object data, local credentials, and logs are preserved.", version: version, destructive: true) }
     static let stopMySQL = Self(id: "mysql-stop", title: "Stop MySQL?", button: "Stop MySQL", message: "Projects depending on MySQL may lose their local database connection.", destructive: true)
     static let initializeMySQL = Self(id: "mysql-initialize", title: "Initialize MySQL data directory?", button: "Initialize & Start", message: "Core confirmed MySQL is not initialized. This creates Vaelen-managed database files at the reported data path; project files are not changed.")
     static let stopMailpit = Self(id: "mailpit-stop", title: "Stop Mailpit?", button: "Stop Mailpit", message: "The local inbox will be unavailable until Mailpit is started again.", destructive: true)
+    static let stopMariaDB = Self(id: "mariadb-stop", title: "Stop MariaDB?", button: "Stop MariaDB", message: "Projects using MariaDB will lose their local database connection until it is started again.", destructive: true)
+    static let stopMeilisearch = Self(id: "meilisearch-stop", title: "Stop Meilisearch?", button: "Stop Meilisearch", message: "Local search requests from Laravel Scout will fail until Meilisearch is started again.", destructive: true)
+    static let stopTypesense = Self(id: "typesense-stop", title: "Stop Typesense?", button: "Stop Typesense", message: "Local search requests from Laravel Scout will fail until Typesense is started again.", destructive: true)
+    static let stopMongoDB = Self(id: "mongodb-stop", title: "Stop MongoDB?", button: "Stop MongoDB", message: "Projects using this local document database will lose their MongoDB connection until it is started again.", destructive: true)
+    static let stopMinIO = Self(id: "minio-stop", title: "Stop MinIO?", button: "Stop MinIO", message: "Local S3 requests from your projects will fail until MinIO is started again.", destructive: true)
     static let stopCaddy = Self(id: "caddy-stop", title: "Stop Caddy?", button: "Stop Caddy", message: "Local project sites will not be routed until Caddy is started again.", destructive: true)
     static let stopDNS = Self(id: "dns-stop", title: "Stop Vaelen DNS?", button: "Stop DNS", message: ".test hostnames may stop resolving. Externally owned resolvers will not be changed.", destructive: true)
     static let disableDNS = Self(id: "dns-disable", title: "Disable Vaelen DNS?", button: "Disable DNS", message: "Only Vaelen-owned resolver configuration is removed; external DNS is preserved.", destructive: true)

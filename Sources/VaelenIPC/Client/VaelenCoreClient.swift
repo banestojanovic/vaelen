@@ -325,6 +325,81 @@ public actor VaelenCoreClient {
     public func mailpitStart() async throws -> MailpitStatus { guard case .mailpitStatus(let result) = try result(from: await send(IPCRequest(method: .mailpitStart))) else { throw CoreClientError.invalidResponse }; return result.mailpit }
     public func mailpitStop() async throws -> MailpitStatus { guard case .mailpitStatus(let result) = try result(from: await send(IPCRequest(method: .mailpitStop))) else { throw CoreClientError.invalidResponse }; return result.mailpit }
     public func mailpitStatus() async throws -> MailpitStatus { guard case .mailpitStatus(let result) = try result(from: await send(IPCRequest(method: .mailpitStatus))) else { throw CoreClientError.invalidResponse }; return result.mailpit }
+    public func meilisearchInstall(_ version: String) async throws -> MeilisearchStatus { try await meilisearchVersionOperation(.meilisearchInstall, version: version) }
+    public func meilisearchRemove(_ version: String) async throws -> MeilisearchStatus { try await meilisearchVersionOperation(.meilisearchRemove, version: version) }
+    public func meilisearchStart() async throws -> MeilisearchStatus { try await meilisearchStatusOperation(.meilisearchStart) }
+    public func meilisearchStop() async throws -> MeilisearchStatus { try await meilisearchStatusOperation(.meilisearchStop) }
+    public func meilisearchStatus() async throws -> MeilisearchStatus { try await meilisearchStatusOperation(.meilisearchStatus) }
+    private func meilisearchVersionOperation(_ method: CoreMethod, version: String) async throws -> MeilisearchStatus {
+        guard case .meilisearchStatus(let result) = try result(from: await send(IPCRequest(method: method, params: .phpVersion(.init(version: version))))) else { throw CoreClientError.invalidResponse }
+        return result.meilisearch
+    }
+    private func meilisearchStatusOperation(_ method: CoreMethod) async throws -> MeilisearchStatus {
+        guard case .meilisearchStatus(let result) = try result(from: await send(IPCRequest(method: method))) else { throw CoreClientError.invalidResponse }
+        return result.meilisearch
+    }
+    public func mariaDBInstall(_ version: String) async throws -> MariaDBStatus { try await mariaDBVersionOperation(.mariaDBInstall, version: version) }
+    public func mariaDBRemove(_ version: String) async throws -> MariaDBStatus { try await mariaDBVersionOperation(.mariaDBRemove, version: version) }
+    public func mariaDBStart() async throws -> MariaDBStatus { try await mariaDBStatusOperation(.mariaDBStart) }
+    public func mariaDBStop() async throws -> MariaDBStatus { try await mariaDBStatusOperation(.mariaDBStop) }
+    public func mariaDBStatus() async throws -> MariaDBStatus { try await mariaDBStatusOperation(.mariaDBStatus) }
+    private func mariaDBVersionOperation(_ method: CoreMethod, version: String) async throws -> MariaDBStatus {
+        guard case .mariaDBStatus(let result) = try result(from: await send(IPCRequest(method: method, params: .phpVersion(.init(version: version))))) else { throw CoreClientError.invalidResponse }
+        return result.mariadb
+    }
+    private func mariaDBStatusOperation(_ method: CoreMethod) async throws -> MariaDBStatus {
+        guard case .mariaDBStatus(let result) = try result(from: await send(IPCRequest(method: method))) else { throw CoreClientError.invalidResponse }
+        return result.mariadb
+    }
+    public func minioInstall(_ version: String) async throws -> MinIOStatus { try await minioVersionOperation(.minioInstall, version: version) }
+    public func minioRemove(_ version: String) async throws -> MinIOStatus { try await minioVersionOperation(.minioRemove, version: version) }
+    public func minioStart() async throws -> MinIOStatus { try await minioStatusOperation(.minioStart) }
+    public func minioStop() async throws -> MinIOStatus { try await minioStatusOperation(.minioStop) }
+    public func minioStatus() async throws -> MinIOStatus { try await minioStatusOperation(.minioStatus) }
+    private func minioVersionOperation(_ method: CoreMethod, version: String) async throws -> MinIOStatus {
+        guard case .minioStatus(let result) = try result(from: await send(IPCRequest(method: method, params: .phpVersion(.init(version: version))))) else { throw CoreClientError.invalidResponse }
+        return result.minio
+    }
+    private func minioStatusOperation(_ method: CoreMethod) async throws -> MinIOStatus {
+        guard case .minioStatus(let result) = try result(from: await send(IPCRequest(method: method))) else { throw CoreClientError.invalidResponse }
+        return result.minio
+    }
+    public func typesenseInstall(_ version: String) async throws -> TypesenseStatus { try await typesenseVersionOperation(.typesenseInstall, version: version) }
+    public func typesenseRemove(_ version: String) async throws -> TypesenseStatus { try await typesenseVersionOperation(.typesenseRemove, version: version) }
+    public func typesenseStart() async throws -> TypesenseStatus { try await typesenseStatusOperation(.typesenseStart) }
+    public func typesenseStop() async throws -> TypesenseStatus { try await typesenseStatusOperation(.typesenseStop) }
+    public func typesenseStatus() async throws -> TypesenseStatus { try await typesenseStatusOperation(.typesenseStatus) }
+    public func mongoDBInstall(_ version: String) async throws -> MongoDBStatus { try await mongoDBVersionOperation(.mongoDBInstall, version: version) }
+    public func mongoDBRemove(_ version: String) async throws -> MongoDBStatus { try await mongoDBVersionOperation(.mongoDBRemove, version: version) }
+    public func mongoDBStart() async throws -> MongoDBStatus { try await mongoDBStatusOperation(.mongoDBStart) }
+    public func mongoDBStop() async throws -> MongoDBStatus { try await mongoDBStatusOperation(.mongoDBStop) }
+    public func mongoDBStatus() async throws -> MongoDBStatus { try await mongoDBStatusOperation(.mongoDBStatus) }
+    public func cloudflareTunnelStart(projectPath: String, routeID: RouteID, allowedEmails: [String] = []) async throws -> CloudflareTunnelStatus {
+        guard case .cloudflareTunnelStatus(let result) = try result(from: await send(IPCRequest(method: .cloudflareTunnelStart, params: .cloudflareTunnelStart(.init(projectPath: projectPath, routeID: routeID, allowedEmails: allowedEmails))))) else { throw CoreClientError.invalidResponse }
+        return result.tunnel
+    }
+    public func cloudflareTunnelStop() async throws -> CloudflareTunnelStatus { try await cloudflareTunnelStatusOperation(.cloudflareTunnelStop) }
+    public func cloudflareTunnelStatus() async throws -> CloudflareTunnelStatus { try await cloudflareTunnelStatusOperation(.cloudflareTunnelStatus) }
+    private func cloudflareTunnelStatusOperation(_ method: CoreMethod) async throws -> CloudflareTunnelStatus {
+        guard case .cloudflareTunnelStatus(let result) = try result(from: await send(IPCRequest(method: method))) else { throw CoreClientError.invalidResponse }
+        return result.tunnel
+    }
+    private func mongoDBVersionOperation(_ method: CoreMethod, version: String) async throws -> MongoDBStatus {
+        guard case .mongoDBStatus(let result) = try result(from: await send(IPCRequest(method: method, params: .phpVersion(.init(version: version))))) else { throw CoreClientError.invalidResponse }
+        return result.mongodb
+    }
+    private func mongoDBStatusOperation(_ method: CoreMethod) async throws -> MongoDBStatus {
+        guard case .mongoDBStatus(let result) = try result(from: await send(IPCRequest(method: method))) else { throw CoreClientError.invalidResponse }
+        return result.mongodb
+    }
+    private func typesenseVersionOperation(_ method: CoreMethod, version: String) async throws -> TypesenseStatus {
+        guard case .typesenseStatus(let result) = try result(from: await send(IPCRequest(method: method, params: .phpVersion(.init(version: version))))) else { throw CoreClientError.invalidResponse }
+        return result.typesense
+    }
+    private func typesenseStatusOperation(_ method: CoreMethod) async throws -> TypesenseStatus {
+        guard case .typesenseStatus(let result) = try result(from: await send(IPCRequest(method: method))) else { throw CoreClientError.invalidResponse }
+        return result.typesense
+    }
     public func routingStatus() async throws -> RouterStatus { guard case .routingStatus(let result) = try result(from: await send(IPCRequest(method: .routingStatus))) else { throw CoreClientError.invalidResponse }; return result.router }
     public func routingStart() async throws -> RouterStatus { guard case .routingStatus(let result) = try result(from: await send(IPCRequest(method: .routingStart))) else { throw CoreClientError.invalidResponse }; return result.router }
     public func routingStop() async throws -> RouterStatus { guard case .routingStatus(let result) = try result(from: await send(IPCRequest(method: .routingStop))) else { throw CoreClientError.invalidResponse }; return result.router }

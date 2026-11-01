@@ -113,6 +113,34 @@ public enum CoreMethod: String, Sendable {
     case mailpitStart = "mailpit.start"
     case mailpitStop = "mailpit.stop"
     case mailpitStatus = "mailpit.status"
+    case meilisearchInstall = "meilisearch.install"
+    case meilisearchRemove = "meilisearch.remove"
+    case meilisearchStart = "meilisearch.start"
+    case meilisearchStop = "meilisearch.stop"
+    case meilisearchStatus = "meilisearch.status"
+    case mariaDBInstall = "mariadb.install"
+    case mariaDBRemove = "mariadb.remove"
+    case mariaDBStart = "mariadb.start"
+    case mariaDBStop = "mariadb.stop"
+    case mariaDBStatus = "mariadb.status"
+    case minioInstall = "minio.install"
+    case minioRemove = "minio.remove"
+    case minioStart = "minio.start"
+    case minioStop = "minio.stop"
+    case minioStatus = "minio.status"
+    case typesenseInstall = "typesense.install"
+    case typesenseRemove = "typesense.remove"
+    case typesenseStart = "typesense.start"
+    case typesenseStop = "typesense.stop"
+    case typesenseStatus = "typesense.status"
+    case mongoDBInstall = "mongodb.install"
+    case mongoDBRemove = "mongodb.remove"
+    case mongoDBStart = "mongodb.start"
+    case mongoDBStop = "mongodb.stop"
+    case mongoDBStatus = "mongodb.status"
+    case cloudflareTunnelStart = "cloudflareTunnel.start"
+    case cloudflareTunnelStop = "cloudflareTunnel.stop"
+    case cloudflareTunnelStatus = "cloudflareTunnel.status"
     case routingStatus = "routing.status"
     case routingStart = "routing.start"
     case routingStop = "routing.stop"
@@ -180,6 +208,7 @@ public enum RequestParams: Codable, Equatable, Sendable {
     case projectEnvironmentFile(ProjectEnvironmentFileRequest)
     case serviceInstanceLifecycle(ServiceInstanceLifecycleRequest)
     case serviceDataBackup(ServiceDataBackupRequest)
+    case cloudflareTunnelStart(CloudflareTunnelStartRequest)
     case empty
     case raw(JSONValue)
 
@@ -216,6 +245,7 @@ public enum RequestParams: Codable, Equatable, Sendable {
         case .projectEnvironmentFile(let value): try value.encode(to: encoder)
         case .serviceInstanceLifecycle(let value): try value.encode(to: encoder)
         case .serviceDataBackup(let value): try value.encode(to: encoder)
+        case .cloudflareTunnelStart(let value): try value.encode(to: encoder)
         case .empty: try EmptyParams().encode(to: encoder)
         case .raw(let value): try value.encode(to: encoder)
         }
@@ -228,6 +258,7 @@ public enum RequestParams: Codable, Equatable, Sendable {
             if fields["client"] != nil, let params = try? IPCCodec.decode(HandshakeParams.self, from: IPCCodec.encode(value)) {
                 self = .handshake(params); return
             }
+            if fields["routeID"] != nil, fields["projectPath"] != nil, let params = try? IPCCodec.decode(CloudflareTunnelStartRequest.self, from: IPCCodec.encode(value)) { self = .cloudflareTunnelStart(params); return }
             if fields["version"] != nil, fields.count == 1, let params = try? IPCCodec.decode(PHPVersionRequest.self, from: IPCCodec.encode(value)) {
                 self = .phpVersion(params); return
             }
@@ -603,6 +634,18 @@ public struct MailpitPackageWire: Codable, Equatable, Sendable { public let vers
 public struct MailpitVersionsPayload: Codable, Equatable, Sendable { public let available: [String]; public let installed: [MailpitPackageWire]; public init(available: [String], installed: [MailpitPackageWire]) { self.available = available; self.installed = installed } }
 public struct MailpitVersionsResult: Codable, Equatable, Sendable { public let mailpit: MailpitVersionsPayload; public init(mailpit: MailpitVersionsPayload) { self.mailpit = mailpit } }
 public struct MailpitStatusResult: Codable, Equatable, Sendable { public let mailpit: MailpitStatus; public init(mailpit: MailpitStatus) { self.mailpit = mailpit } }
+public struct MeilisearchStatusResult: Codable, Equatable, Sendable { public let meilisearch: MeilisearchStatus; public init(meilisearch: MeilisearchStatus) { self.meilisearch = meilisearch } }
+public struct MariaDBStatusResult: Codable, Equatable, Sendable { public let mariadb: MariaDBStatus; public init(mariadb: MariaDBStatus) { self.mariadb = mariadb } }
+public struct MinIOStatusResult: Codable, Equatable, Sendable { public let minio: MinIOStatus; public init(minio: MinIOStatus) { self.minio = minio } }
+public struct TypesenseStatusResult: Codable, Equatable, Sendable { public let typesense: TypesenseStatus; public init(typesense: TypesenseStatus) { self.typesense = typesense } }
+public struct MongoDBStatusResult: Codable, Equatable, Sendable { public let mongodb: MongoDBStatus; public init(mongodb: MongoDBStatus) { self.mongodb = mongodb } }
+public struct CloudflareTunnelStartRequest: Codable, Equatable, Sendable {
+    public let projectPath: String
+    public let routeID: RouteID
+    public let allowedEmails: [String]
+    public init(projectPath: String, routeID: RouteID, allowedEmails: [String] = []) { self.projectPath = projectPath; self.routeID = routeID; self.allowedEmails = allowedEmails }
+}
+public struct CloudflareTunnelStatusResult: Codable, Equatable, Sendable { public let tunnel: CloudflareTunnelStatus; public init(tunnel: CloudflareTunnelStatus) { self.tunnel = tunnel } }
 public struct PHPExecResult: Codable, Equatable, Sendable { public let exitStatus: Int32; public let output: String; public init(exitStatus: Int32, output: String) { self.exitStatus = exitStatus; self.output = output } }
 public struct RouterStatusResult: Codable, Equatable, Sendable { public let router: RouterStatus; public init(router: RouterStatus) { self.router = router } }
 public struct RouteRemoveRequest: Codable, Equatable, Sendable { public let id: RouteID; public init(id: RouteID) { self.id = id } }
@@ -793,6 +836,12 @@ public enum ResponseResult: Codable, Equatable, Sendable {
     case mysqlStatus(MySQLStatusResult)
     case mailpitVersions(MailpitVersionsResult)
     case mailpitStatus(MailpitStatusResult)
+    case meilisearchStatus(MeilisearchStatusResult)
+    case mariaDBStatus(MariaDBStatusResult)
+    case minioStatus(MinIOStatusResult)
+    case typesenseStatus(TypesenseStatusResult)
+    case mongoDBStatus(MongoDBStatusResult)
+    case cloudflareTunnelStatus(CloudflareTunnelStatusResult)
     case phpExec(PHPExecResult)
     case phpResolve(PHPResolveResult)
     case routingStatus(RouterStatusResult)
@@ -848,6 +897,12 @@ public enum ResponseResult: Codable, Equatable, Sendable {
         case .mysqlStatus(let value): try value.encode(to: encoder)
         case .mailpitVersions(let value): try value.encode(to: encoder)
         case .mailpitStatus(let value): try value.encode(to: encoder)
+        case .meilisearchStatus(let value): try value.encode(to: encoder)
+        case .mariaDBStatus(let value): try value.encode(to: encoder)
+        case .minioStatus(let value): try value.encode(to: encoder)
+        case .typesenseStatus(let value): try value.encode(to: encoder)
+        case .mongoDBStatus(let value): try value.encode(to: encoder)
+        case .cloudflareTunnelStatus(let value): try value.encode(to: encoder)
         case .phpExec(let value): try value.encode(to: encoder)
         case .phpResolve(let value): try value.encode(to: encoder)
         case .routingStatus(let value): try value.encode(to: encoder)
@@ -900,6 +955,12 @@ public enum ResponseResult: Codable, Equatable, Sendable {
         else if fields["mysql"] != nil, let result = try? IPCCodec.decode(MySQLStatusResult.self, from: data) { self = .mysqlStatus(result) }
         else if fields["mailpit"] != nil, let result = try? IPCCodec.decode(MailpitVersionsResult.self, from: data) { self = .mailpitVersions(result) }
         else if fields["mailpit"] != nil, let result = try? IPCCodec.decode(MailpitStatusResult.self, from: data) { self = .mailpitStatus(result) }
+        else if fields["meilisearch"] != nil, let result = try? IPCCodec.decode(MeilisearchStatusResult.self, from: data) { self = .meilisearchStatus(result) }
+        else if fields["mariadb"] != nil, let result = try? IPCCodec.decode(MariaDBStatusResult.self, from: data) { self = .mariaDBStatus(result) }
+        else if fields["minio"] != nil, let result = try? IPCCodec.decode(MinIOStatusResult.self, from: data) { self = .minioStatus(result) }
+        else if fields["typesense"] != nil, let result = try? IPCCodec.decode(TypesenseStatusResult.self, from: data) { self = .typesenseStatus(result) }
+        else if fields["mongodb"] != nil, let result = try? IPCCodec.decode(MongoDBStatusResult.self, from: data) { self = .mongoDBStatus(result) }
+        else if fields["tunnel"] != nil, let result = try? IPCCodec.decode(CloudflareTunnelStatusResult.self, from: data) { self = .cloudflareTunnelStatus(result) }
         else if fields["projectIssues"] != nil, let result = try? IPCCodec.decode(PHPDefaultSelectionResult.self, from: data) { self = .phpDefaultSelection(result) }
         else if fields["catalog"] != nil, let result = try? IPCCodec.decode(PHPRuntimeCatalogResult.self, from: data) { self = .phpCatalog(result) }
 

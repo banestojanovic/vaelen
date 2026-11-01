@@ -27,6 +27,7 @@ struct VaelenDaemonMain {
             let tls = TLSCapability(layout: layout, store: store)
             let router = CaddyRouter(layout: layout, tls: tls)
             let ports = StandardPortsCapability(privileged: privilegedPorts, ledger: SystemModificationLedger(store: store), backendHealthy: { let status = await router.status(); return status.state == .running && status.health == .healthy })
+
             // The shipped catalog is the production PHP source. A development
             // manifest, when present, still takes precedence so local work can
             // pin its own packages.
@@ -34,7 +35,7 @@ struct VaelenDaemonMain {
             let serviceInstances = ServiceInstanceRepository(store: store)
             let postgresql = PostgreSQLServiceModule(layout: layout, repository: serviceInstances)
             let valkey = ValkeyServiceModule(layout: layout, repository: serviceInstances)
-            let dispatcher = try CoreRequestDispatcher(runtime: CoreRuntime(version: VaelenBuildInfo.version), registry: registry, php: php, mysql: MySQLModule(layout: layout), mailpit: MailpitModule(layout: layout), postgresql: postgresql, valkey: valkey, router: router, routeRepository: RouteIntentRepository(store: store), localProxyRepository: try LocalProxyRepository(databaseURL: layout.localProxyDatabaseURL), dns: DNSCapability(layout: layout, helper: helper, ledger: SystemModificationLedger(store: store)), tls: tls, ports: ports, serviceIntents: ServiceIntentStore(url: layout.stateDirectoryURL.appendingPathComponent("service-intents.json")), serviceInstances: serviceInstances, logs: CoreLogCatalog(layout: layout, phpModule: php))
+            let dispatcher = try CoreRequestDispatcher(runtime: CoreRuntime(version: VaelenBuildInfo.version), registry: registry, php: php, mysql: MySQLModule(layout: layout), mailpit: MailpitModule(layout: layout), meilisearch: MeilisearchModule(layout: layout), mariaDB: MariaDBModule(layout: layout), minio: MinIOModule(layout: layout), typesense: TypesenseModule(layout: layout), mongoDB: MongoDBModule(layout: layout), cloudflareTunnel: CloudflareTunnelModule(layout: layout), postgresql: postgresql, valkey: valkey, router: router, routeRepository: RouteIntentRepository(store: store), localProxyRepository: try LocalProxyRepository(databaseURL: layout.localProxyDatabaseURL), dns: DNSCapability(layout: layout, helper: helper, ledger: SystemModificationLedger(store: store)), tls: tls, ports: ports, serviceIntents: ServiceIntentStore(url: layout.stateDirectoryURL.appendingPathComponent("service-intents.json")), serviceInstances: serviceInstances, logs: CoreLogCatalog(layout: layout, phpModule: php))
             try await dispatcher.reconcilePersistedRoutesOnStartup()
             await dispatcher.restoreServicesOnStartup()
             let parentPID = ProcessInfo.processInfo.environment["VAELEN_PARENT_PID"].flatMap(Int32.init)

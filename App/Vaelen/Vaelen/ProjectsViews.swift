@@ -79,6 +79,9 @@ struct ProjectsView: View {
                     if model.hasActiveProjectDevProcesses(in: projects) {
                         await model.refreshProjectDevProcesses(projects)
                     }
+                    if model.cloudflareTunnelStatus?.state == .running || model.cloudflareTunnelStatus?.state == .starting {
+                        await model.refreshCloudflareTunnelStatus()
+                    }
                     try? await Task.sleep(for: .seconds(1))
                 }
             }
@@ -138,6 +141,8 @@ struct ProjectCard: View {
     @FocusState private var focusedControl: FocusedControl?
     @State private var hoveredControl: FocusedControl?
     @State private var rowHovered = false
+    @State private var shareRoute: RouteIntent?
+    @State private var sharingSheetPresented = false
 
     private var warnings: [ProjectDiagnostic] {
         guard let report, report.identity.registration == .linked else { return [] }
@@ -280,6 +285,13 @@ struct ProjectCard: View {
                       : .clear)
         }
         .onHover { rowHovered = $0 }
+        .sheet(isPresented: $sharingSheetPresented, onDismiss: { shareRoute = nil }) {
+            if let shareRoute {
+                CloudflareShareSheet(project: project, route: shareRoute, isStarting: model.cloudflareTunnelInFlight) { emails in
+                    Task { await model.startCloudflareTunnel(project: project, route: shareRoute, allowedEmails: emails) }
+                }
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Project \(project.name)")
     }
@@ -353,8 +365,40 @@ struct ProjectCard: View {
                             .buttonStyle(.bordered).controlSize(.mini)
                         Button("Copy URL") { model.copyProjectRouteURL(route) }
                             .buttonStyle(.bordered).controlSize(.mini)
+                        if isSharing(route) {
+                            Button("Copy Share URL") { model.copyCloudflareTunnelURL() }
+                                .buttonStyle(.bordered).controlSize(.mini)
+                            Button("Stop Sharing") { Task { await model.stopCloudflareTunnel() } }
+                                .buttonStyle(.bordered).controlSize(.mini)
+                        } else if isConnecting(route) {
+                            Label("Connecting to Cloudflare…", systemImage: "arrow.trianglehead.2.clockwise.rotate.90")
+                                .font(.caption2).foregroundStyle(.secondary)
+                            Button("Stop Sharing") { Task { await model.stopCloudflareTunnel() } }
+                                .buttonStyle(.bordered).controlSize(.mini).disabled(model.cloudflareTunnelInFlight)
+                        } else {
+                            Button("Share with Cloudflare…") {
+                                shareRoute = route
+                                sharingSheetPresented = true
+                            }
+                            .buttonStyle(.bordered).controlSize(.mini)
+                            .disabled(!canShare(route) || model.cloudflareTunnelInFlight || model.cloudflareTunnelStatus?.state == .running)
+                        }
+                    }
+                    if isSharing(route), let publicURL = model.cloudflareTunnelStatus?.publicURL {
+                        Link(publicURL, destination: URL(string: publicURL)!)
+                            .font(.caption2.monospaced())
+                            .lineLimit(1)
+                            .help("Anyone with this URL can access the shared site")
+                        if !model.cloudflareTunnelStatus!.allowedEmails.isEmpty {
+                            Text("Email restricted to \(model.cloudflareTunnelStatus!.allowedEmails.joined(separator: ", "))")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
                     }
                 }
+            }
+            if let error = model.cloudflareTunnelError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.orange)
             }
             if routes == nil {
                 Label(model.configuredRoutesError ?? "Site route state unavailable", systemImage: "exclamationmark.triangle.fill")
@@ -451,6 +495,63 @@ struct ProjectCard: View {
         return values.isEmpty ? nil : values.joined(separator: " · ")
     }
 
+    private func isSharing(_ route: RouteIntent) -> Bool {
+        guard let status = model.cloudflareTunnelStatus, status.state == .running,
+              status.projectPath == project.path else { return false }
+        let scheme = route.route.tls == .local ? "https" : "http"
+        return status.originURL == "\(scheme)://\(route.route.hostname)"
+    }
+
+    private func isConnecting(_ route: RouteIntent) -> Bool {
+        guard let status = model.cloudflareTunnelStatus, status.state == .starting,
+              status.projectPath == project.path else { return false }
+        let scheme = route.route.tls == .local ? "https" : "http"
+        return status.originURL == "\(scheme)://\(route.route.hostname)"
+    }
+
+    private func canShare(_ route: RouteIntent) -> Bool {
+        guard project.availability == PathAvailability.available.rawValue,
+              let siteURL = report?.usableSiteURL else { return false }
+        return siteURL.host?.caseInsensitiveCompare(route.route.hostname) == .orderedSame
+    }
+
+}
+
+private struct CloudflareShareSheet: View {
+    let project: ProjectWire
+    let route: RouteIntent
+    let isStarting: Bool
+    let onShare: ([String]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var allowedEmails = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Share \(project.name)").font(.title2.weight(.semibold))
+            Text("Cloudflare will create a temporary public URL for \(route.route.hostname). Anyone with the link can open the site unless you restrict access by email.")
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Allowed email addresses (optional)").font(.headline)
+                TextField("name@example.com, *@example.com", text: $allowedEmails)
+                    .textFieldStyle(.roundedBorder)
+                Text("Cloudflare sends visitors a one-time PIN. Quick Tunnel URLs change each time and are for development previews.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(isStarting ? "Connecting…" : "Share Site") {
+                    onShare(allowedEmails.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) })
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isStarting)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 440)
+    }
 }
 
 private struct ProjectDevProcessControls: View {
