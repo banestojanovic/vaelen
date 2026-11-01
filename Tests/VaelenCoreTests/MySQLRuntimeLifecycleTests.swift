@@ -136,8 +136,9 @@ final class MySQLRuntimeLifecycleTests: XCTestCase {
         try Data(script.utf8).write(to: wrapper)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
         let package = MySQLPackage(version: installed.version, architecture: installed.architecture, packagePath: installed.packagePath, serverPath: installed.serverPath, clientPath: installed.clientPath, adminPath: wrapper.path, source: installed.source, artifactSHA256: installed.artifactSHA256, signatureURL: installed.signatureURL, license: installed.license, installedAt: installed.installedAt)
-        let module = MySQLModule(layout: layout, port: 0, instanceName: "timeout", tcpEnabled: false, packageOverride: package, clientCommandTimeout: 1.5, shutdownTimeout: 2)
+        let module = MySQLModule(layout: layout, port: 0, instanceName: "timeout", tcpEnabled: false, packageOverride: package, shutdownTimeout: 2)
         try module.initialize()
+        module.clientCommandTimeout = 1.5
         try Data("hang".utf8).write(to: modeFile)
 
         let startedAt = Date()
