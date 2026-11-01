@@ -5,12 +5,14 @@ import VaelenCore
 private enum WorkspaceSection: String, CaseIterable, Hashable, Identifiable {
     case projects = "Projects"
     case mail = "Mail"
+    case databases = "Databases"
 
     var id: String { rawValue }
     var symbol: String {
         switch self {
         case .projects: "folder"
         case .mail: "envelope"
+        case .databases: "cylinder.split.1x2"
         }
     }
 }
@@ -35,11 +37,27 @@ struct WorkspaceWindow: View {
                 projects
             case .mail:
                 MailWorkspaceView(model: model)
+            case .databases:
+                databases
             }
         }
         .frame(minWidth: 850, minHeight: 560)
         .onAppear { model.startMonitoring() }
         .onDisappear { SettingsWindowActivation.restoreMenuBarOnlyActivation() }
+    }
+
+    @ViewBuilder
+    private var databases: some View {
+        switch model.state {
+        case .connecting:
+            ProgressView("Connecting to Vaelen Core…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .unavailable:
+            ContentUnavailableView("Core Unavailable", systemImage: "exclamationmark.triangle", description: Text(model.coreLaunchError ?? "Vaelen Core could not be reached."))
+        case .incompatible(let reason):
+            ContentUnavailableView("Core Needs Attention", systemImage: "exclamationmark.triangle", description: Text(reason))
+        case .running(_, let projects, _, _, _, _, _, _, _):
+            DatabaseWorkspaceView(model: model, projects: projects)
+        }
     }
 
     @ViewBuilder

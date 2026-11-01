@@ -169,6 +169,11 @@ public actor VaelenCoreClient {
         return result.process
     }
 
+    public func projectDatabase(_ request: ProjectDatabaseRequest) async throws -> ProjectDatabaseResult {
+        guard case .projectDatabase(let result) = try result(from: await send(IPCRequest(method: .projectDatabase, params: .projectDatabase(request)))) else { throw CoreClientError.invalidResponse }
+        return result
+    }
+
     public func projectPHP(selector: String?, workingDirectory: String) async throws -> ProjectPHPSelection {
         guard case .projectPHP(let result) = try result(from: await send(IPCRequest(method: .projectPHP, params: .projectPHP(.init(selector: selector, workingDirectory: workingDirectory))))) else { throw CoreClientError.invalidResponse }
         return result

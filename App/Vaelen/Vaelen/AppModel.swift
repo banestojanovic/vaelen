@@ -54,6 +54,9 @@ final class AppModel {
     private(set) var projectDevProcesses: [String: [ProjectDevProcessCommand: ProjectDevProcessSnapshot]] = [:]
     private(set) var projectDevProcessInFlight = Set<String>()
     private(set) var projectDevProcessErrors: [String: String] = [:]
+    private(set) var projectDatabaseResults: [String: ProjectDatabaseResult] = [:]
+    private(set) var projectDatabaseInFlight = Set<String>()
+    private(set) var projectDatabaseErrors: [String: String] = [:]
     private(set) var projectAdoptionReviews: [String: ProjectAdoptionReview] = [:]
     private(set) var projectStartupMilestones: [String: TimeInterval] = [:]
     private(set) var phpCatalog: PHPRuntimeCatalog?
@@ -1554,7 +1557,7 @@ final class AppModel {
               let url = MySQLDatabaseViewerAction.tablePlus(mysql: mysql, tablePlusInstalled: true).url else { return }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        NSWorkspace.shared.open([url], withApplicationAt: applicationURL, configuration: configuration)
+        Task { try? await NSWorkspace.shared.open([url], withApplicationAt: applicationURL, configuration: configuration) }
     }
 
     func openProjectDatabaseInTablePlus(_ report: ProjectEnvironmentReport) {
@@ -1562,11 +1565,97 @@ final class AppModel {
         guard let url = action.url, let applicationURL = tablePlusApplicationURL else { return }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        NSWorkspace.shared.open([url], withApplicationAt: applicationURL, configuration: configuration)
+        Task { try? await NSWorkspace.shared.open([url], withApplicationAt: applicationURL, configuration: configuration) }
     }
 
     private var tablePlusApplicationURL: URL? {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.tinyapp.TablePlus")
+    }
+
+    func databaseClientUnavailableReason(for driver: ProjectDatabaseDriver?) -> String? {
+        ProjectDatabaseClientPolicy.unavailableReason(for: driver, installed: installedDatabaseClients)
+    }
+
+    private func databaseClientApplicationURL(for driver: ProjectDatabaseDriver) -> URL? {
+        switch ProjectDatabaseClientPolicy.preferredClient(for: driver, installed: installedDatabaseClients) {
+        case .tablePlus: tablePlusApplicationURL
+        case .sequelAce: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.sequel-ace.sequel-ace")
+        case nil: nil
+        }
+    }
+
+    private var installedDatabaseClients: Set<ProjectDatabaseClient> {
+        var clients = Set<ProjectDatabaseClient>()
+        if tablePlusApplicationURL != nil { clients.insert(.tablePlus) }
+        if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.sequel-ace.sequel-ace") != nil { clients.insert(.sequelAce) }
+        return clients
+    }
+
+    func projectDatabaseResult(for project: ProjectWire) -> ProjectDatabaseResult? { projectDatabaseResults[project.path] }
+
+    func loadProjectDatabase(_ project: ProjectWire, action: ProjectDatabaseAction = .inspect, databaseName: String? = nil, confirmed: Bool = false, expectedRevision: String? = nil) async {
+        guard !isSettingsFixture,
+              project.registration == ProjectRegistrationKind.linked.rawValue,
+              project.availability == PathAvailability.available.rawValue else { return }
+        projectDatabaseInFlight.insert(project.path)
+        projectDatabaseErrors.removeValue(forKey: project.path)
+        if let previous = projectDatabaseResults[project.path] {
+            projectDatabaseResults[project.path] = ProjectDatabaseResult(snapshot: previous.snapshot)
+        }
+        let client = makeCoreClient()
+        do {
+            try await client.connect()
+            var result = try await client.projectDatabase(ProjectDatabaseRequest(
+                selector: project.id?.uuidString ?? project.path,
+                workingDirectory: project.path,
+                action: action,
+                databaseName: databaseName,
+                confirmed: confirmed,
+                expectedRevision: expectedRevision
+            ))
+            if action == .switchDatabase {
+                result = try await client.projectDatabase(ProjectDatabaseRequest(selector: project.id?.uuidString ?? project.path, workingDirectory: project.path, action: .inspect))
+            }
+            await client.disconnect()
+            projectDatabaseResults[project.path] = result
+        } catch {
+            await client.disconnect()
+            projectDatabaseErrors[project.path] = error.localizedDescription
+        }
+        projectDatabaseInFlight.remove(project.path)
+    }
+
+    func copyProjectDatabaseConnection(_ project: ProjectWire) async {
+        await loadProjectDatabase(project, action: .copyConnection)
+        guard let value = projectDatabaseResults[project.path]?.connectionURL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        if let snapshot = projectDatabaseResults[project.path]?.snapshot {
+            projectDatabaseResults[project.path] = ProjectDatabaseResult(snapshot: snapshot, message: "Connection URL copied.")
+        }
+    }
+
+    func openProjectDatabase(_ project: ProjectWire) async {
+        await loadProjectDatabase(project, action: .copyConnection)
+        guard let result = projectDatabaseResults[project.path],
+              let driver = result.snapshot.environment.driver,
+              let value = result.connectionURL,
+              let url = URL(string: value) else { return }
+        guard let applicationURL = databaseClientApplicationURL(for: driver) else {
+            projectDatabaseErrors[project.path] = databaseClientUnavailableReason(for: driver)
+            return
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        do {
+            try await NSWorkspace.shared.open([url], withApplicationAt: applicationURL, configuration: configuration)
+        } catch {
+            projectDatabaseErrors[project.path] = error.localizedDescription
+            return
+        }
+        if let snapshot = projectDatabaseResults[project.path]?.snapshot {
+            projectDatabaseResults[project.path] = ProjectDatabaseResult(snapshot: snapshot, message: "Opened in database client.")
+        }
     }
 
     func revealMySQLDataFiles(_ mysql: MySQLStatus) {

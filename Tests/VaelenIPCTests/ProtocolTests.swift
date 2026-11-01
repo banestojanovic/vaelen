@@ -12,7 +12,7 @@ final class ProtocolTests: XCTestCase {
     }
 
     func testProjectObservationSnapshotAndReferenceRoundTrip() throws {
-        XCTAssertEqual(VaelenBuildInfo.schemaCompatibilityVersion, 9)
+        XCTAssertEqual(VaelenBuildInfo.schemaCompatibilityVersion, 10)
         let snapshotID = UUID()
         let begin = IPCRequest(method: .projectObservationSnapshot)
         let decodedBegin = try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(begin))
@@ -58,7 +58,7 @@ final class ProtocolTests: XCTestCase {
     }
 
     func testProjectPHPSelectionsRoundTripsThroughJSON() throws {
-        XCTAssertEqual(VaelenBuildInfo.schemaCompatibilityVersion, 9)
+        XCTAssertEqual(VaelenBuildInfo.schemaCompatibilityVersion, 10)
         let request = IPCRequest(method: .projectPHPSelections)
         let decodedRequest = try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(request))
         XCTAssertEqual(decodedRequest.knownMethod, .projectPHPSelections)
@@ -290,6 +290,15 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(request)), request)
         let snapshot = ProjectDevProcessSnapshot(projectName: "Shop", projectPath: "/tmp/shop", command: .queueWorker, commandLine: "php artisan queue:work", workingDirectory: "/tmp/shop", state: .running, output: "worker started")
         let response = IPCResponse(id: UUID(), result: .projectDevProcess(.init(process: snapshot)))
+        XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
+    }
+
+    func testProjectDatabaseActionsAndResultsRoundTripThroughJSON() throws {
+        let request = IPCRequest(method: .projectDatabase, params: .projectDatabase(.init(selector: "Shop", workingDirectory: "/tmp/shop", action: .switchDatabase, databaseName: "shop_test", confirmed: true, expectedRevision: "revision")))
+        XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(request)), request)
+        let environment = ProjectDatabaseEnvironment(driver: .postgresql, host: "127.0.0.1", port: 15432, database: "shop", username: "shop", passwordConfigured: true, envFilePresent: true, revision: "revision")
+        let snapshot = ProjectDatabaseSnapshot(projectName: "Shop", projectPath: "/tmp/shop", environment: environment, serviceInstanceName: "project-db", serviceVersion: "postgresql-18.6", serviceHealth: "healthy", availableDatabases: ["postgres", "shop"])
+        let response = IPCResponse(id: UUID(), result: .projectDatabase(.init(snapshot: snapshot, connectionURL: "postgresql://shop:secret@127.0.0.1:15432/shop")))
         XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
     }
 }
