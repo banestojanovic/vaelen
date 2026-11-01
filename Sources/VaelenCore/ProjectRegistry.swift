@@ -14,12 +14,14 @@ public actor ProjectRegistry {
     private let projects: ProjectRepository
     private let parked: ParkedPathRepository
     private let discovery: ProjectDiscovery
+    private let detector: ProjectFrameworkDetector
 
     public init(store: SQLiteStateStore, paths: CanonicalPathService = .init()) {
         self.paths = paths
         self.projects = ProjectRepository(store: store)
         self.parked = ParkedPathRepository(store: store)
         self.discovery = ProjectDiscovery(paths: paths)
+        self.detector = ProjectFrameworkDetector()
     }
 
     @discardableResult
@@ -118,15 +120,23 @@ public actor ProjectRegistry {
         let discoveredByPath = Dictionary(uniqueKeysWithValues: discovered.map { ($0.rootPath, $0) })
         let linkedPaths = Set(linked.map(\.rootPath))
         let presentedLinks = linked.map { project in
-            guard let observation = discoveredByPath[project.rootPath] else { return project }
+            let framework: String?
+            if let observation = discoveredByPath[project.rootPath] {
+                framework = observation.detectedFramework
+            } else if project.availability == .available {
+                let inspection = detector.inspect(root: project.rootPath.url)
+                framework = detector.isRecognizedProject(inspection) ? inspection.framework : nil
+            } else {
+                framework = nil
+            }
             return Project(
                 id: project.id,
                 name: project.name,
                 rootPath: project.rootPath,
                 registrationKind: .linked,
                 availability: project.availability,
-                detectedFramework: observation.detectedFramework,
-                visibilitySources: [.explicitLink, .parkedFolder]
+                detectedFramework: framework,
+                visibilitySources: discoveredByPath[project.rootPath] == nil ? [.explicitLink] : [.explicitLink, .parkedFolder]
             )
         }
         return (presentedLinks + discovered.filter { !linkedPaths.contains($0.rootPath) })

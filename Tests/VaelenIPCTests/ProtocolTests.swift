@@ -12,7 +12,7 @@ final class ProtocolTests: XCTestCase {
     }
 
     func testProjectObservationSnapshotAndReferenceRoundTrip() throws {
-        XCTAssertEqual(VaelenBuildInfo.schemaCompatibilityVersion, 7)
+        XCTAssertEqual(VaelenBuildInfo.schemaCompatibilityVersion, 8)
         let snapshotID = UUID()
         let begin = IPCRequest(method: .projectObservationSnapshot)
         let decodedBegin = try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(begin))
@@ -58,7 +58,7 @@ final class ProtocolTests: XCTestCase {
     }
 
     func testProjectPHPSelectionsRoundTripsThroughJSON() throws {
-        XCTAssertEqual(VaelenBuildInfo.schemaCompatibilityVersion, 7)
+        XCTAssertEqual(VaelenBuildInfo.schemaCompatibilityVersion, 8)
         let request = IPCRequest(method: .projectPHPSelections)
         let decodedRequest = try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(request))
         XCTAssertEqual(decodedRequest.knownMethod, .projectPHPSelections)
@@ -268,6 +268,21 @@ final class ProtocolTests: XCTestCase {
 
         let route = RouteIntent(route: Route(id: routeID, hostname: "project.test", target: .staticFiles(documentRoot: "/tmp/project"), tls: .disabled), projectID: projectID.rawValue, projectPath: "/tmp/project")
         let response = IPCResponse(id: UUID(), result: .routeAssociation(.init(route: route, state: .associated)))
+        XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
+    }
+    func testProjectLogRequestsAndResponsesRoundTripThroughJSON() throws {
+        let sources = IPCRequest(method: .logsProjectSources, params: .logsProjectSources(.init(projectPath: "/tmp/shop")))
+        XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(sources)), sources)
+        let source = IPCRequest(method: .logsProjectSource, params: .logsProjectSource(.init(projectPath: "/tmp/shop", relativePath: "storage/logs/custom.log")))
+        XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(source)), source)
+        let tail = IPCRequest(method: .logsProjectTail, params: .logsProjectTail(.init(projectPath: "/tmp/shop", relativePath: "storage/logs/laravel.log", lines: 100)))
+        XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(tail)), tail)
+        let cursor = CoreLogCursor(device: 1, inode: 2, offset: 3)
+        let follow = IPCRequest(method: .logsProjectFollow, params: .logsProjectTail(.init(projectPath: "/tmp/shop", relativePath: "storage/logs/laravel.log", lines: 100, cursor: cursor)))
+        XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(follow)), follow)
+        let managedFollow = IPCRequest(method: .logsFollow, params: .logsTail(.init(id: "caddy", lines: 100, cursor: cursor)))
+        XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(managedFollow)), managedFollow)
+        let response = IPCResponse(id: UUID(), result: .projectLogs(.init(projectLogs: [CoreLogEntry(id: "project:/tmp/shop:storage/logs/laravel.log", title: "Shop · storage/logs/laravel.log", service: "Project", status: .available, sizeBytes: 20, projectPath: "/tmp/shop", relativePath: "storage/logs/laravel.log")])))
         XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
     }
 }

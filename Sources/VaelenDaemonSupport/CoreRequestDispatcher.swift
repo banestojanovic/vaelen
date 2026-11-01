@@ -759,6 +759,28 @@ public actor CoreRequestDispatcher {
             case .logsTail:
                 guard case .logsTail(let params)? = request.params else { throw IPCErrorPayload(code: .invalidRequest, message: "A log ID and line count are required.") }
                 return (.init(id: request.id, result: .logsTail(.init(tail: try logs.tail(id: params.id, lines: params.lines)))), true)
+            case .logsFollow:
+                guard case .logsTail(let params)? = request.params else { throw IPCErrorPayload(code: .invalidRequest, message: "A log ID and line count are required.") }
+                return (.init(id: request.id, result: .logsTail(.init(tail: try logs.follow(id: params.id, lines: params.lines, cursor: params.cursor)))), true)
+            case .logsProjectSources:
+                guard case .logsProjectSources(let params)? = request.params else { throw IPCErrorPayload(code: .invalidRequest, message: "A project path is required.") }
+                let project = try await projectForLogSource(path: params.projectPath)
+                let isLaravel = ProjectFrameworkDetector().inspect(root: project.rootPath.url).framework == "Laravel"
+                let entries = try logs.projectSources(projectPath: project.rootPath.string, projectName: project.name, laravel: isLaravel)
+                return (.init(id: request.id, result: .projectLogs(.init(projectLogs: entries))), true)
+            case .logsProjectSource:
+                guard case .logsProjectSource(let params)? = request.params else { throw IPCErrorPayload(code: .invalidRequest, message: "A project path and relative log path are required.") }
+                let project = try await projectForLogSource(path: params.projectPath)
+                let entry = try logs.projectSource(projectPath: project.rootPath.string, projectName: project.name, relativePath: params.relativePath)
+                return (.init(id: request.id, result: .projectLogSource(.init(source: entry))), true)
+            case .logsProjectTail:
+                guard case .logsProjectTail(let params)? = request.params else { throw IPCErrorPayload(code: .invalidRequest, message: "A project path, relative log path, and line count are required.") }
+                let project = try await projectForLogSource(path: params.projectPath)
+                return (.init(id: request.id, result: .logsTail(.init(tail: try logs.projectTail(projectPath: project.rootPath.string, relativePath: params.relativePath, lines: params.lines)))), true)
+            case .logsProjectFollow:
+                guard case .logsProjectTail(let params)? = request.params else { throw IPCErrorPayload(code: .invalidRequest, message: "A project path, relative log path, and line count are required.") }
+                let project = try await projectForLogSource(path: params.projectPath)
+                return (.init(id: request.id, result: .logsTail(.init(tail: try logs.projectFollow(projectPath: project.rootPath.string, relativePath: params.relativePath, lines: params.lines, cursor: params.cursor)))), true)
             case .portsInstall:
                 standardPortsLogger.info("IPC ports.install entered; persisting desired Standard Ports state ON")
                 try serviceIntents.set("standard-ports", enabled: true)
@@ -786,7 +808,7 @@ public actor CoreRequestDispatcher {
             case .invalidLineCount: return (.init(id: request.id, error: .init(code: .invalidRequest, message: "Line count must be between 1 and \(CoreLogCatalog.maxLines).")), true)
             case .missing(let id): return (.init(id: request.id, error: .init(code: .logMissing, message: "Log '\(id)' is missing.")), true)
             case .unreadable(let id): return (.init(id: request.id, error: .init(code: .logUnreadable, message: "Log '\(id)' is unreadable.")), true)
-            case .unsafePath(let id): return (.init(id: request.id, error: .init(code: .logUnsafePath, message: "Log '\(id)' resolves outside Vaelen's owned log directory.")), true)
+            case .unsafePath(let id): return (.init(id: request.id, error: .init(code: .logUnsafePath, message: "Log '\(id)' resolves outside its approved source directory.")), true)
             }
         } catch let error as StandardPortsError {
             standardPortsLogger.error("IPC Standard Ports request returned an error payload: \(String(describing: error), privacy: .public)")
@@ -2365,6 +2387,14 @@ public actor CoreRequestDispatcher {
         case .processIdentityMismatch: return .init(code: .invalidRequest, message: "MySQL process identity could not be verified; no process was signaled.")
         default: return .init(code: .internalError, message: "MySQL operation failed: \(error)")
         }
+    }
+
+    private func projectForLogSource(path: String) async throws -> Project {
+        let projects = try await registry.projectsList()
+        guard let project = projects.first(where: { $0.rootPath.string == path && $0.availability == .available }) else {
+            throw CoreLogError.unsafePath(path)
+        }
+        return project
     }
 
     private func map(_ error: MailpitModuleError) -> IPCErrorPayload {

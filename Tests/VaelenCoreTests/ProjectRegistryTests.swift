@@ -119,6 +119,25 @@ final class ProjectRegistryTests: XCTestCase {
         XCTAssertEqual(merged.first { $0.rootPath == explicit.rootPath }?.registrationKind, .linked)
     }
 
+    func testLinkedLaravelProjectHasFrameworkWithoutParkedParent() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = root.appendingPathComponent("laravel-app", isDirectory: true)
+        for directory in ["bootstrap", "config", "public"] {
+            try FileManager.default.createDirectory(at: project.appendingPathComponent(directory), withIntermediateDirectories: true)
+        }
+        try Data("#!/usr/bin/env php\n".utf8).write(to: project.appendingPathComponent("artisan"))
+        try Data("<?php\n".utf8).write(to: project.appendingPathComponent("public/index.php"))
+        try Data(#"{"require":{"laravel/framework":"^12.0"}}"#.utf8).write(to: project.appendingPathComponent("composer.json"))
+
+        let registry = ProjectRegistry(store: try SQLiteStateStore(databaseURL: root.appendingPathComponent("db.sqlite")))
+        _ = try await registry.link(path: project)
+
+        let listed = try await registry.projectsList()
+        XCTAssertEqual(listed.first?.detectedFramework, "Laravel")
+        XCTAssertEqual(listed.first?.visibilitySources, [.explicitLink])
+    }
+
     func testUnlinkAndUnparkPreserveSourceAndMissingLink() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

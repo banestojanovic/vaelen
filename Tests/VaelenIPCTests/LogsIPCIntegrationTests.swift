@@ -7,6 +7,57 @@ import VaelenTestSupport
 @testable import VaelenDaemonSupport
 
 final class LogsIPCIntegrationTests: XCTestCase {
+    func testProjectLogsAreListedAndReadOnlyForRegisteredProjectRoots() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-logs-ipc-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = root.appendingPathComponent("shop", isDirectory: true)
+        let logs = project.appendingPathComponent("storage/logs", isDirectory: true)
+        let layout = VaelenFilesystemLayout(rootURL: root.appendingPathComponent("support", isDirectory: true))
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: project.appendingPathComponent("bootstrap", isDirectory: true), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: project.appendingPathComponent("config", isDirectory: true), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: project.appendingPathComponent("public", isDirectory: true), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: project.appendingPathComponent("composer.json"))
+        try Data().write(to: project.appendingPathComponent("artisan"))
+        try Data().write(to: project.appendingPathComponent("public/index.php"))
+        try Data("context \(String(repeating: "x", count: 300))\n[2026-10-31 10:20:30] local.ERROR: failed\n#0 /app/file.php(5): run()\n".utf8).write(to: logs.appendingPathComponent("laravel.log"))
+        try FileManager.default.createDirectory(at: layout.stateDirectoryURL, withIntermediateDirectories: true)
+        let store = try SQLiteStateStore(databaseURL: layout.databaseURL)
+        let registry = ProjectRegistry(store: store)
+        _ = try await registry.link(path: project)
+        let dispatcher = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 1), registry: registry, serviceIntents: ServiceIntentStore(url: layout.stateDirectoryURL.appendingPathComponent("intents.json")), logs: CoreLogCatalog(layout: layout))
+
+        let sourcesRequest = IPCRequest(method: .logsProjectSources, params: .logsProjectSources(.init(projectPath: project.path)))
+        let sourcesResponse = await dispatcher.dispatch(sourcesRequest, handshaken: true).response
+        guard case .projectLogs(let sources)? = sourcesResponse.result else { return XCTFail("expected project log sources, got \(String(describing: sourcesResponse.error))") }
+        XCTAssertEqual(sources.projectLogs.map(\.relativePath), ["storage/logs/laravel.log"])
+
+        let tailRequest = IPCRequest(method: .logsProjectTail, params: .logsProjectTail(.init(projectPath: project.path, relativePath: "storage/logs/laravel.log", lines: 20)))
+        let tailResponse = await dispatcher.dispatch(tailRequest, handshaken: true).response
+        guard case .logsTail(let tail)? = tailResponse.result else { return XCTFail("expected project log tail") }
+        XCTAssertTrue(tail.tail.text.contains("local.ERROR: failed"))
+        let logFile = logs.appendingPathComponent("laravel.log")
+        let handle = try FileHandle(forWritingTo: logFile)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("[2026-10-31 10:21:00] local.INFO: appended\n".utf8))
+        try handle.close()
+        let followRequest = IPCRequest(method: .logsProjectFollow, params: .logsProjectTail(.init(projectPath: project.path, relativePath: "storage/logs/laravel.log", lines: 20, cursor: tail.tail.cursor)))
+        let followResponse = await dispatcher.dispatch(followRequest, handshaken: true).response
+        guard case .logsTail(let followed)? = followResponse.result else { return XCTFail("expected incremental project log output") }
+        XCTAssertEqual(followed.tail.text, "[2026-10-31 10:21:00] local.INFO: appended\n")
+        XCTAssertFalse(followed.tail.reset)
+
+        let outside = root.appendingPathComponent("outside.log")
+        try Data("private".utf8).write(to: outside)
+        let unsafeRequest = IPCRequest(method: .logsProjectTail, params: .logsProjectTail(.init(projectPath: project.path, relativePath: "../outside.log", lines: 20)))
+        let unsafeResponse = await dispatcher.dispatch(unsafeRequest, handshaken: true).response
+        XCTAssertEqual(unsafeResponse.error?.code, .logUnsafePath)
+
+        let unregistered = IPCRequest(method: .logsProjectSources, params: .logsProjectSources(.init(projectPath: outside.path)))
+        let unregisteredResponse = await dispatcher.dispatch(unregistered, handshaken: true).response
+        XCTAssertEqual(unregisteredResponse.error?.code, .logUnsafePath)
+    }
+
     func testCLIChildTimeoutLeavesUnrelatedProcessRunning() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("logs-timeout-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

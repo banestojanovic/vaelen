@@ -69,7 +69,8 @@ final class ManagedLogViewerModelTests: XCTestCase {
     func testCatalogSelectionAndCopyExposeExactDisplayedText() async {
         let catalog = TestReply<[CoreLogEntry]>()
         let tail = TestReply<CoreLogTail>()
-        let model = ManagedLogViewerModel(client: ScriptedManagedLogsClient(catalogs: [catalog], tails: ["caddy": [tail]]))
+        let followedTail = TestReply<CoreLogTail>()
+        let model = ManagedLogViewerModel(client: ScriptedManagedLogsClient(catalogs: [catalog], tails: ["caddy": [tail, followedTail]]))
         let loading = Task { await model.refresh() }
         await catalog.started()
         await catalog.succeed([caddy, php])
@@ -85,6 +86,18 @@ final class ManagedLogViewerModelTests: XCTestCase {
         XCTAssertEqual(model.selectedLog?.title, "Caddy")
         XCTAssertEqual(model.copyText, exact)
         XCTAssertEqual(model.content, .text(exact, truncated: true, linesReturned: 2))
+        model.searchText = "LINE 2"
+        XCTAssertEqual(model.filteredText, "line 2")
+        model.setFollowing(true)
+        XCTAssertTrue(model.isFollowing)
+        let followTick = Task { await model.followTick() }
+        await followedTail.started()
+        XCTAssertEqual(model.copyText, exact)
+        await followedTail.succeed(CoreLogTail(id: "caddy", text: "line 3\n", truncated: false, linesReturned: 1))
+        await followTick.value
+        XCTAssertEqual(model.copyText, "line 3\n")
+        model.setFollowing(false)
+        XCTAssertFalse(model.isFollowing)
     }
 
     func testEmptyMissingUnreadableUnsafeAndDisconnectedReadsAreDistinct() async {
@@ -141,5 +154,27 @@ final class ManagedLogViewerModelTests: XCTestCase {
         await newer.started(); await newer.succeed([php]); await newTask.value
         await older.succeed([caddy]); await oldTask.value
         XCTAssertEqual(model.catalog.map(\.id), ["php-8.4.24"])
+    }
+
+    func testLaravelLinesGroupMessagesAndKeepRawFallbacks() async {
+        let catalog = TestReply<[CoreLogEntry]>()
+        let tail = TestReply<CoreLogTail>()
+        let source = CoreLogEntry(id: "project:/fixture:storage/logs/laravel.log", title: "Shop · storage/logs/laravel.log", service: "Project", status: .available, sizeBytes: 200, filePath: "/fixture/storage/logs/laravel.log", projectPath: "/fixture", relativePath: "storage/logs/laravel.log")
+        let model = ManagedLogViewerModel(client: ScriptedManagedLogsClient(catalogs: [catalog], tails: ["storage/logs/laravel.log": [tail]]))
+        let refresh = Task { await model.refresh() }
+        await catalog.started(); await catalog.succeed([source]); await refresh.value
+
+        let text = "[2026-10-31 10:20:30] local.ERROR: Database connection failed\n#0 /app/vendor/laravel/framework/src/Connection.php(800): connect()\n\nUnexpected raw line"
+        let read = Task { await model.select(id: source.id) }
+        await tail.started(); await tail.succeed(CoreLogTail(id: source.relativePath!, text: text, truncated: false, linesReturned: 3)); await read.value
+
+        guard model.visibleEvents.count == 2 else { return XCTFail("expected the parsed error and unparsed raw line") }
+        XCTAssertEqual(model.visibleEvents[0].level, "ERROR")
+        XCTAssertEqual(model.visibleEvents[0].message, "Database connection failed")
+        XCTAssertTrue(model.visibleEvents[0].stackTrace?.contains("Connection.php") == true)
+        XCTAssertFalse(model.visibleEvents[1].isParsed)
+        model.searchText = "connection.php"
+        XCTAssertEqual(model.visibleEvents.count, 1)
+        XCTAssertTrue(model.filteredText?.contains("Database connection failed") == true)
     }
 }

@@ -7,7 +7,7 @@ public enum ProtocolVersion: Int, Codable, Sendable {
 
 public enum IPCCompatibility {
 
-    public static let schemaVersion = 7
+    public static let schemaVersion = 8
 }
 
 public struct ClientIdentity: Codable, Equatable, Sendable {
@@ -135,6 +135,11 @@ public enum CoreMethod: String, Sendable {
     case portsRemove = "ports.remove"
     case logsCatalog = "logs.catalog"
     case logsTail = "logs.tail"
+    case logsFollow = "logs.follow"
+    case logsProjectSources = "logs.project.sources"
+    case logsProjectSource = "logs.project.source"
+    case logsProjectTail = "logs.project.tail"
+    case logsProjectFollow = "logs.project.follow"
     case serviceInstances = "service.instances"
     case serviceInstanceLifecycle = "service.instance.lifecycle"
     case serviceDataBackup = "service.data.backup"
@@ -164,6 +169,9 @@ public enum RequestParams: Codable, Equatable, Sendable {
     case localProxyRemove(LocalProxyRemoveRequest)
     case dnsInstall(DNSInstallRequest)
     case logsTail(LogsTailRequest)
+    case logsProjectSources(ProjectLogSourcesRequest)
+    case logsProjectSource(ProjectLogSourceRequest)
+    case logsProjectTail(ProjectLogTailRequest)
     case serviceInstanceLifecycle(ServiceInstanceLifecycleRequest)
     case serviceDataBackup(ServiceDataBackupRequest)
     case empty
@@ -194,6 +202,9 @@ public enum RequestParams: Codable, Equatable, Sendable {
         case .localProxyRemove(let value): try value.encode(to: encoder)
         case .dnsInstall(let value): try value.encode(to: encoder)
         case .logsTail(let value): try value.encode(to: encoder)
+        case .logsProjectSources(let value): try value.encode(to: encoder)
+        case .logsProjectSource(let value): try value.encode(to: encoder)
+        case .logsProjectTail(let value): try value.encode(to: encoder)
         case .serviceInstanceLifecycle(let value): try value.encode(to: encoder)
         case .serviceDataBackup(let value): try value.encode(to: encoder)
         case .empty: try EmptyParams().encode(to: encoder)
@@ -219,6 +230,9 @@ public enum RequestParams: Codable, Equatable, Sendable {
             if fields["workingDirectory"] != nil, fields["selector"] != nil, let params = try? IPCCodec.decode(ProjectEnvironmentRequest.self, from: IPCCodec.encode(value)) { self = .projectAdoptionPreview(params); return }
             if fields["workingDirectory"] != nil, fields.count == 1, let params = try? IPCCodec.decode(PHPResolveRequest.self, from: IPCCodec.encode(value)) { self = .phpResolve(params); return }
             if fields["takeover"] != nil, let params = try? IPCCodec.decode(DNSInstallRequest.self, from: IPCCodec.encode(value)) { self = .dnsInstall(params); return }
+            if fields["projectPath"] != nil, fields["relativePath"] != nil, fields["lines"] != nil, let params = try? IPCCodec.decode(ProjectLogTailRequest.self, from: IPCCodec.encode(value)) { self = .logsProjectTail(params); return }
+            if fields["projectPath"] != nil, fields["relativePath"] != nil, let params = try? IPCCodec.decode(ProjectLogSourceRequest.self, from: IPCCodec.encode(value)) { self = .logsProjectSource(params); return }
+            if fields["projectPath"] != nil, let params = try? IPCCodec.decode(ProjectLogSourcesRequest.self, from: IPCCodec.encode(value)) { self = .logsProjectSources(params); return }
             if fields["id"] != nil, fields["lines"] != nil, let params = try? IPCCodec.decode(LogsTailRequest.self, from: IPCCodec.encode(value)) { self = .logsTail(params); return }
             if fields["backupAction"] != nil, let params = try? IPCCodec.decode(ServiceDataBackupRequest.self, from: IPCCodec.encode(value)) { self = .serviceDataBackup(params); return }
             if fields["action"] != nil, fields["name"] != nil, let params = try? IPCCodec.decode(ServiceInstanceLifecycleRequest.self, from: IPCCodec.encode(value)) { self = .serviceInstanceLifecycle(params); return }
@@ -611,8 +625,13 @@ public struct DNSStatusResult: Codable, Equatable, Sendable { public let dns: DN
 public struct TLSStatusResult: Codable, Equatable, Sendable { public let tls: TLSStatus; public init(tls: TLSStatus) { self.tls = tls } }
 public struct TLSTrustResultWire: Codable, Equatable, Sendable { public let result: TLSTrustResult; public init(result: TLSTrustResult) { self.result = result } }
 public struct PortsStatusResult: Codable, Equatable, Sendable { public let ports: StandardPortsStatus; public init(ports: StandardPortsStatus) { self.ports = ports } }
-public struct LogsTailRequest: Codable, Equatable, Sendable { public let id: String; public let lines: Int; public init(id: String, lines: Int) { self.id = id; self.lines = lines } }
+public struct LogsTailRequest: Codable, Equatable, Sendable { public let id: String; public let lines: Int; public let cursor: CoreLogCursor?; public init(id: String, lines: Int, cursor: CoreLogCursor? = nil) { self.id = id; self.lines = lines; self.cursor = cursor } }
+public struct ProjectLogSourcesRequest: Codable, Equatable, Sendable { public let projectPath: String; public init(projectPath: String) { self.projectPath = projectPath } }
+public struct ProjectLogSourceRequest: Codable, Equatable, Sendable { public let projectPath: String; public let relativePath: String; public init(projectPath: String, relativePath: String) { self.projectPath = projectPath; self.relativePath = relativePath } }
+public struct ProjectLogTailRequest: Codable, Equatable, Sendable { public let projectPath: String; public let relativePath: String; public let lines: Int; public let cursor: CoreLogCursor?; public init(projectPath: String, relativePath: String, lines: Int, cursor: CoreLogCursor? = nil) { self.projectPath = projectPath; self.relativePath = relativePath; self.lines = lines; self.cursor = cursor } }
 public struct LogsCatalogResult: Codable, Equatable, Sendable { public let logs: [CoreLogEntry]; public init(logs: [CoreLogEntry]) { self.logs = logs } }
+public struct ProjectLogsCatalogResult: Codable, Equatable, Sendable { public let projectLogs: [CoreLogEntry]; public init(projectLogs: [CoreLogEntry]) { self.projectLogs = projectLogs } }
+public struct ProjectLogSourceResult: Codable, Equatable, Sendable { public let source: CoreLogEntry; public init(source: CoreLogEntry) { self.source = source } }
 public struct LogsTailResult: Codable, Equatable, Sendable { public let tail: CoreLogTail; public init(tail: CoreLogTail) { self.tail = tail } }
 
 public enum ServiceInstanceEndpointWire: Codable, Equatable, Sendable {
@@ -761,6 +780,8 @@ public enum ResponseResult: Codable, Equatable, Sendable {
     case portsStatus(PortsStatusResult)
     case logsCatalog(LogsCatalogResult)
     case logsTail(LogsTailResult)
+    case projectLogs(ProjectLogsCatalogResult)
+    case projectLogSource(ProjectLogSourceResult)
     case serviceInstances(ServiceInstanceInventoryResult)
     case serviceInstanceLifecycle(ServiceInstanceLifecycleResult)
     case serviceDataBackup(ServiceDataBackupResult)
@@ -811,6 +832,8 @@ public enum ResponseResult: Codable, Equatable, Sendable {
         case .portsStatus(let value): try value.encode(to: encoder)
         case .logsCatalog(let value): try value.encode(to: encoder)
         case .logsTail(let value): try value.encode(to: encoder)
+        case .projectLogs(let value): try value.encode(to: encoder)
+        case .projectLogSource(let value): try value.encode(to: encoder)
         case .serviceInstances(let value): try value.encode(to: encoder)
         case .serviceInstanceLifecycle(let value): try value.encode(to: encoder)
         case .serviceDataBackup(let value): try value.encode(to: encoder)
@@ -865,6 +888,8 @@ public enum ResponseResult: Codable, Equatable, Sendable {
          else if fields["tls"] != nil, let result = try? IPCCodec.decode(TLSStatusResult.self, from: data) { self = .tlsStatus(result) }
         else if fields["ports"] != nil, let result = try? IPCCodec.decode(PortsStatusResult.self, from: data) { self = .portsStatus(result) }
         else if fields["logs"] != nil, let result = try? IPCCodec.decode(LogsCatalogResult.self, from: data) { self = .logsCatalog(result) }
+        else if fields["projectLogs"] != nil, let result = try? IPCCodec.decode(ProjectLogsCatalogResult.self, from: data) { self = .projectLogs(result) }
+        else if fields["source"] != nil, let result = try? IPCCodec.decode(ProjectLogSourceResult.self, from: data) { self = .projectLogSource(result) }
         else if fields["tail"] != nil, let result = try? IPCCodec.decode(LogsTailResult.self, from: data) { self = .logsTail(result) }
         else if fields["entries"] != nil, let result = try? IPCCodec.decode(ServiceInstanceInventoryResult.self, from: data) { self = .serviceInstances(result) }
         else if fields["backupAction"] != nil, let result = try? IPCCodec.decode(ServiceDataBackupResult.self, from: data) { self = .serviceDataBackup(result) }

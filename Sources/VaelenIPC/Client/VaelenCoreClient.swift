@@ -337,6 +337,27 @@ public actor VaelenCoreClient {
     public func serviceInstanceLifecycle(_ request: ServiceInstanceLifecycleRequest) async throws -> ServiceInstanceLifecycleResult { guard case .serviceInstanceLifecycle(let result) = try result(from: await send(IPCRequest(method: .serviceInstanceLifecycle, params: .serviceInstanceLifecycle(request)))) else { throw CoreClientError.invalidResponse }; return result }
     public func serviceDataBackup(_ request: ServiceDataBackupRequest) async throws -> ServiceDataBackupResult { guard case .serviceDataBackup(let result) = try result(from: await send(IPCRequest(method: .serviceDataBackup, params: .serviceDataBackup(request)))) else { throw CoreClientError.invalidResponse }; return result }
     public func logsTail(id: String, lines: Int) async throws -> CoreLogTail { guard case .logsTail(let result) = try result(from: await send(IPCRequest(method: .logsTail, params: .logsTail(.init(id: id, lines: lines))))) else { throw CoreClientError.invalidResponse }; return result.tail }
+    public func logsFollow(id: String, lines: Int, cursor: CoreLogCursor?) async throws -> CoreLogTail { guard case .logsTail(let result) = try result(from: await send(IPCRequest(method: .logsFollow, params: .logsTail(.init(id: id, lines: lines, cursor: cursor))))) else { throw CoreClientError.invalidResponse }; return result.tail }
+
+    public func logsProjectSources(projectPath: String) async throws -> [CoreLogEntry] {
+        guard case .projectLogs(let result) = try result(from: await send(IPCRequest(method: .logsProjectSources, params: .logsProjectSources(.init(projectPath: projectPath))))) else { throw CoreClientError.invalidResponse }
+        return result.projectLogs
+    }
+
+    public func logsProjectSource(projectPath: String, relativePath: String) async throws -> CoreLogEntry {
+        guard case .projectLogSource(let result) = try result(from: await send(IPCRequest(method: .logsProjectSource, params: .logsProjectSource(.init(projectPath: projectPath, relativePath: relativePath))))) else { throw CoreClientError.invalidResponse }
+        return result.source
+    }
+
+    public func logsProjectTail(projectPath: String, relativePath: String, lines: Int) async throws -> CoreLogTail {
+        guard case .logsTail(let result) = try result(from: await send(IPCRequest(method: .logsProjectTail, params: .logsProjectTail(.init(projectPath: projectPath, relativePath: relativePath, lines: lines))))) else { throw CoreClientError.invalidResponse }
+        return result.tail
+    }
+
+    public func logsProjectFollow(projectPath: String, relativePath: String, lines: Int, cursor: CoreLogCursor?) async throws -> CoreLogTail {
+        guard case .logsTail(let result) = try result(from: await send(IPCRequest(method: .logsProjectFollow, params: .logsProjectTail(.init(projectPath: projectPath, relativePath: relativePath, lines: lines, cursor: cursor))))) else { throw CoreClientError.invalidResponse }
+        return result.tail
+    }
 
     public func disconnect() async {
         connected = false
