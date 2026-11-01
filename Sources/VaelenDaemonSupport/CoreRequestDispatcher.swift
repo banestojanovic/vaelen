@@ -2324,7 +2324,7 @@ public actor CoreRequestDispatcher {
             defaultSettings: PHPSettingsValues(uploadLimitMB: defaults.uploadLimitMB, memoryLimitMB: defaults.memoryLimitMB, maxExecutionTimeSeconds: defaults.maxExecutionTimeSeconds, maxInputVariables: defaults.maxInputVariables, postLimitMB: defaults.postLimitMB),
             versions: value.versions.map { item in
                 let settings = item.settings
-                return PHPVersionConfiguration(version: item.version, settings: PHPSettingsValues(uploadLimitMB: settings.uploadLimitMB, memoryLimitMB: settings.memoryLimitMB, maxExecutionTimeSeconds: settings.maxExecutionTimeSeconds, maxInputVariables: settings.maxInputVariables, postLimitMB: settings.postLimitMB), inheritsDefault: item.inheritsDefault, cliIniPath: item.cliIniPath, fpmIniPath: item.fpmIniPath, fpmConfigurationPath: item.fpmConfigurationPath, fpmRunning: item.fpmRunning)
+                return PHPVersionConfiguration(version: item.version, settings: PHPSettingsValues(uploadLimitMB: settings.uploadLimitMB, memoryLimitMB: settings.memoryLimitMB, maxExecutionTimeSeconds: settings.maxExecutionTimeSeconds, maxInputVariables: settings.maxInputVariables, postLimitMB: settings.postLimitMB), inheritsDefault: item.inheritsDefault, cliIniPath: item.cliIniPath, fpmIniPath: item.fpmIniPath, fpmConfigurationPath: item.fpmConfigurationPath, fpmRunning: item.fpmRunning, xdebugAvailable: item.xdebugAvailable, xdebugEnabled: item.xdebugEnabled)
             },
             directory: value.directory,
             affectedVersions: value.affectedVersions
