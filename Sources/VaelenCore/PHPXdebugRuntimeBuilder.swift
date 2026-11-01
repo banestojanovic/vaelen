@@ -15,7 +15,7 @@ enum PHPXdebugRuntimeBuilder {
         existingModuleDirectory: URL?,
         shouldStop: @Sendable () -> Bool,
         progress: @Sendable () -> Void,
-        processStarted: @Sendable (OwnedChildProcess?) -> Void
+        processStarted: @Sendable (OwnedProjectProcess?) -> Void
     ) throws -> PHPXdebugRuntimePaths {
         guard let parsedVersion = PHPVersion(version), parsedVersion.isStable else {
             throw PHPModuleError.validationFailed("Xdebug can only be built for a stable PHP version.")
@@ -69,25 +69,17 @@ enum PHPXdebugRuntimeBuilder {
         environment["SPC_CMD_VAR_PHP_EMBED_TYPE"] = "static"
         environment["SPC_CMD_VAR_PHP_MAKE_EXTRA_LDFLAGS"] = "-Wl,-export_dynamic"
 
-        let process = Process()
-        process.executableURL = spc
-        process.arguments = arguments
-        process.currentDirectoryURL = work
-        process.environment = environment
-        process.standardOutput = log
-        process.standardError = log
-        try process.run()
-        let child = OwnedChildProcess(process: process, label: "Xdebug build for PHP \(version)")
+        let child = try OwnedProjectProcess.launch(executable: spc, arguments: arguments, workingDirectory: work, environment: environment, label: "Xdebug build for PHP \(version)", output: log)
         processStarted(child)
         while child.isRunningAndReapedIfExited() {
             if shouldStop() { break }
             progress()
             Thread.sleep(forTimeInterval: 1)
         }
-        process.waitUntilExit()
+        let terminationStatus = child.waitUntilExit()
         processStarted(nil)
         guard !shouldStop() else { throw PHPModuleError.processFailed("The Xdebug build was stopped because Vaelen is shutting down.") }
-        guard process.terminationStatus == 0 else {
+        guard terminationStatus == 0 else {
             let details = (try? String(contentsOf: logURL, encoding: .utf8))?.split(separator: "\n").suffix(12).joined(separator: "\n") ?? ""
             throw PHPModuleError.processFailed("Xdebug could not be built for PHP \(version).\(details.isEmpty ? "" : " Build output: \(details)")")
         }

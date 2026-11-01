@@ -72,7 +72,14 @@ public struct VaelenFilesystemLayout: Sendable {
     public var phpLogsDirectoryURL: URL { logsDirectoryURL.appendingPathComponent("modules/php", isDirectory: true) }
     public var caddyLogsDirectoryURL: URL { logsDirectoryURL.appendingPathComponent("caddy", isDirectory: true) }
     public var mysqlLogsDirectoryURL: URL { logsDirectoryURL.appendingPathComponent("modules/mysql", isDirectory: true) }
+    public var postgresqlLogsDirectoryURL: URL { logsDirectoryURL.appendingPathComponent("postgresql", isDirectory: true) }
+    public var valkeyLogsDirectoryURL: URL { logsDirectoryURL.appendingPathComponent("valkey", isDirectory: true) }
     public var mailpitLogsDirectoryURL: URL { logsDirectoryURL.appendingPathComponent("modules/mailpit", isDirectory: true) }
+    public var meilisearchLogsDirectoryURL: URL { logsDirectoryURL.appendingPathComponent("modules/meilisearch", isDirectory: true) }
+    public var typesenseLogsDirectoryURL: URL { logsDirectoryURL.appendingPathComponent("modules/typesense", isDirectory: true) }
+    public var mongoDBLogsDirectoryURL: URL { logsDirectoryURL.appendingPathComponent("modules/mongodb", isDirectory: true) }
+    public var mariaDBLogsDirectoryURL: URL { logsDirectoryURL.appendingPathComponent("modules/mariadb", isDirectory: true) }
+    public var minioLogsDirectoryURL: URL { logsDirectoryURL.appendingPathComponent("modules/minio", isDirectory: true) }
     public var dnsInstancesDirectoryURL: URL { instancesDirectoryURL.appendingPathComponent("dns", isDirectory: true) }
     public var dnsLogsDirectoryURL: URL { logsDirectoryURL.appendingPathComponent("dns", isDirectory: true) }
     public var tlsDirectoryURL: URL { rootURL.appendingPathComponent("tls", isDirectory: true) }

@@ -112,6 +112,77 @@ while True: time.sleep(1)
         XCTAssertEqual(kill(workerPID, 0), -1, "master-created worker must be gone after successful shutdown")
     }
 
+    func testOwnedProjectProcessRedirectsOutputToFileAndWaitsForGroupExit() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("owned-process-output-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outputURL = root.appendingPathComponent("build.log")
+        XCTAssertTrue(FileManager.default.createFile(atPath: outputURL.path, contents: nil))
+        let output = try FileHandle(forWritingTo: outputURL)
+        let child = try OwnedProjectProcess.launch(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "printf stdout; printf stderr >&2"], workingDirectory: root, environment: ProcessInfo.processInfo.environment, label: "owned file output fixture", output: output)
+
+        XCTAssertEqual(child.waitUntilExit(), 0)
+        try output.close()
+        XCTAssertEqual(try String(contentsOf: outputURL, encoding: .utf8), "stdoutstderr")
+    }
+
+    func testXdebugShutdownEscalatesToSignalOwnedDescendants() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("xdebug-shutdown-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let childPIDFile = root.appendingPathComponent("child.pid")
+        let readyFile = root.appendingPathComponent("child.ready")
+        let script = #"""
+import subprocess, sys, time
+child = subprocess.Popen(['/usr/bin/perl', '-e', '$SIG{TERM} = "IGNORE"; open my $f, ">", $ARGV[0] or die; print $f "ready"; close $f; sleep 30', sys.argv[2]])
+while not __import__('os').path.exists(sys.argv[2]): time.sleep(0.01)
+open(sys.argv[1], 'w').write(str(child.pid))
+while True: time.sleep(1)
+"""#
+        let (master, outputHandle) = try OwnedProjectProcess.launch(executable: URL(fileURLWithPath: "/usr/bin/python3"), arguments: ["-c", script, childPIDFile.path, readyFile.path], workingDirectory: root, environment: ProcessInfo.processInfo.environment, label: "Xdebug build shutdown fixture")
+        defer {
+            _ = master.terminateAndWait(timeout: 2, signal: SIGKILL)
+            outputHandle.closeFile()
+        }
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: childPIDFile.path) { usleep(20_000) }
+        let workerPID = try XCTUnwrap(Int32(String(contentsOfFile: childPIDFile.path, encoding: .utf8)))
+        XCTAssertEqual(kill(workerPID, 0), 0)
+        let unrelated = try launchSleep()
+        defer { _ = kill(unrelated.processIdentifier, SIGKILL) }
+
+        XCTAssertTrue(master.terminateAndWait(timeout: 3, signal: SIGTERM))
+        XCTAssertEqual(kill(workerPID, 0), -1, "SIGKILL escalation must stop the exact captured descendant")
+        XCTAssertTrue(unrelated.process.isRunning, "shutdown must not signal a similar unrelated child outside its process group")
+    }
+
+    func testXdebugShutdownWaitsForDescendantSpawnedByTerminationHandler() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("xdebug-shutdown-handler-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let childPIDFile = root.appendingPathComponent("child.pid")
+        let readyFile = root.appendingPathComponent("ready")
+        let script = #"""
+import signal, subprocess, sys, time
+def shutdown(signum, frame):
+    child = subprocess.Popen(['/usr/bin/perl', '-e', '$SIG{TERM} = "IGNORE"; sleep 30'])
+    open(sys.argv[1], 'w').write(str(child.pid))
+    raise SystemExit(0)
+signal.signal(signal.SIGTERM, shutdown)
+open(sys.argv[2], 'w').write('ready')
+while True: time.sleep(1)
+"""#
+        let (master, outputHandle) = try OwnedProjectProcess.launch(executable: URL(fileURLWithPath: "/usr/bin/python3"), arguments: ["-c", script, childPIDFile.path, readyFile.path], workingDirectory: root, environment: ProcessInfo.processInfo.environment, label: "Xdebug shutdown handler fixture")
+        defer {
+            _ = master.terminateAndWait(timeout: 2, signal: SIGKILL)
+            outputHandle.closeFile()
+        }
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: readyFile.path) { usleep(20_000) }
+
+        XCTAssertTrue(master.terminateAndWait(timeout: 3, signal: SIGTERM))
+        let workerPID = try XCTUnwrap(Int32(String(contentsOfFile: childPIDFile.path, encoding: .utf8)))
+        XCTAssertEqual(kill(workerPID, 0), -1)
+    }
+
     func testProjectDevProcessCapturesOutputAndStopsOwnedDescendants() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-dev-process-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

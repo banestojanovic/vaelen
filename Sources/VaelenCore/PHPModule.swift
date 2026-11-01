@@ -1488,7 +1488,7 @@ public final class PHPModule: @unchecked Sendable {
     private var activeOperation: PHPOperationState?
     private var lastOperation: PHPOperationState?
     private var ownedFPMProcesses: [String: OwnedChildProcess] = [:]
-    private var ownedXdebugBuilds: [String: OwnedChildProcess] = [:]
+    private var ownedXdebugBuilds: [String: OwnedProjectProcess] = [:]
     private var xdebugBuildsStoppingForShutdown = false
     private let defaultPHPSettings = PHPManagedSettings(uploadLimitMB: 2, memoryLimitMB: 128, maxExecutionTimeSeconds: 30, maxInputVariables: 1_000, postLimitMB: 8)
 
@@ -2140,6 +2140,12 @@ public func selectDefault(requestedVersion: String) throws -> PHPRuntimeCatalog 
         activeOperation = PHPOperationState(kind: current.kind, targetVersion: current.targetVersion, phase: phase, message: current.message, bytesTransferred: current.bytesTransferred, totalBytes: current.totalBytes, artifactName: current.artifactName, artifactIndex: current.artifactIndex, artifactCount: current.artifactCount, usingVerifiedCachedDownloads: current.usingVerifiedCachedDownloads)
     }
 
+    private func setOperationPhase(_ phase: PHPOperationPhase, message: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard let current = activeOperation else { return }
+        activeOperation = PHPOperationState(kind: current.kind, targetVersion: current.targetVersion, phase: phase, message: message, bytesTransferred: current.bytesTransferred, totalBytes: current.totalBytes, artifactName: current.artifactName, artifactIndex: current.artifactIndex, artifactCount: current.artifactCount, usingVerifiedCachedDownloads: current.usingVerifiedCachedDownloads)
+    }
+
     private func setOperationUsingVerifiedCache(_ cached: Bool, artifactName: String, index: Int) {
         lock.lock(); defer { lock.unlock() }
         guard let current = activeOperation else { return }
@@ -2333,7 +2339,7 @@ public func selectDefault(requestedVersion: String) throws -> PHPRuntimeCatalog 
         })
     }
 
-    private func setXdebugBuild(_ child: OwnedChildProcess?, version: String) {
+    private func setXdebugBuild(_ child: OwnedProjectProcess?, version: String) {
         ownedProcessesLock.lock()
         if let child, xdebugBuildsStoppingForShutdown {
             ownedProcessesLock.unlock()
@@ -2350,9 +2356,9 @@ public func selectDefault(requestedVersion: String) throws -> PHPRuntimeCatalog 
         return xdebugBuildsStoppingForShutdown
     }
 
-    private func terminateXdebugBuild(_ child: OwnedChildProcess) {
-        if !child.terminateAndWait(timeout: 5, signal: SIGTERM, waitForDescendants: true, terminateDescendants: true) {
-            _ = child.terminateAndWait(timeout: 5, signal: SIGKILL, waitForDescendants: true, terminateDescendants: true)
+    private func terminateXdebugBuild(_ child: OwnedProjectProcess) {
+        if !child.terminateAndWait(timeout: 5, signal: SIGTERM) {
+            _ = child.terminateAndWait(timeout: 5, signal: SIGKILL)
         }
     }
 

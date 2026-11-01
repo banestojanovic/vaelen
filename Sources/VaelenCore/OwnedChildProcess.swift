@@ -207,8 +207,17 @@ public final class OwnedProjectProcess: @unchecked Sendable {
 
     public static func launch(executable: URL, arguments: [String], workingDirectory: URL, environment: [String: String], label: String) throws -> (process: OwnedProjectProcess, outputHandle: FileHandle) {
         let outputPipe = Pipe()
-        let readDescriptor = outputPipe.fileHandleForReading.fileDescriptor
         let writeDescriptor = outputPipe.fileHandleForWriting.fileDescriptor
+        let child = try spawn(executable: executable, arguments: arguments, workingDirectory: workingDirectory, environment: environment, label: label, outputDescriptor: writeDescriptor, closeDescriptors: [outputPipe.fileHandleForReading.fileDescriptor, writeDescriptor])
+        outputPipe.fileHandleForWriting.closeFile()
+        return (child, outputPipe.fileHandleForReading)
+    }
+
+    static func launch(executable: URL, arguments: [String], workingDirectory: URL, environment: [String: String], label: String, output: FileHandle) throws -> OwnedProjectProcess {
+        try spawn(executable: executable, arguments: arguments, workingDirectory: workingDirectory, environment: environment, label: label, outputDescriptor: output.fileDescriptor, closeDescriptors: [output.fileDescriptor])
+    }
+
+    private static func spawn(executable: URL, arguments: [String], workingDirectory: URL, environment: [String: String], label: String, outputDescriptor: Int32, closeDescriptors: [Int32]) throws -> OwnedProjectProcess {
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
         guard posix_spawn_file_actions_init(&actions) == 0 else { throw CocoaError(.fileWriteUnknown) }
@@ -216,15 +225,17 @@ public final class OwnedProjectProcess: @unchecked Sendable {
         guard posix_spawnattr_init(&attributes) == 0 else { throw CocoaError(.fileWriteUnknown) }
         defer { posix_spawnattr_destroy(&attributes) }
         let setupResults = [
-            posix_spawn_file_actions_adddup2(&actions, writeDescriptor, STDOUT_FILENO),
-            posix_spawn_file_actions_adddup2(&actions, writeDescriptor, STDERR_FILENO),
-            posix_spawn_file_actions_addclose(&actions, readDescriptor),
-            posix_spawn_file_actions_addclose(&actions, writeDescriptor),
+            posix_spawn_file_actions_adddup2(&actions, outputDescriptor, STDOUT_FILENO),
+            posix_spawn_file_actions_adddup2(&actions, outputDescriptor, STDERR_FILENO),
             posix_spawn_file_actions_addchdir_np(&actions, workingDirectory.path),
             posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)),
             posix_spawnattr_setpgroup(&attributes, 0)
         ]
         guard let setupFailure = setupResults.first(where: { $0 != 0 }) else {
+            for descriptor in Set(closeDescriptors) where descriptor != STDOUT_FILENO && descriptor != STDERR_FILENO {
+                let result = posix_spawn_file_actions_addclose(&actions, descriptor)
+                guard result == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(result)) }
+            }
             let launchEnvironment = environment.map { "\($0.key)=\($0.value)" }.sorted()
             var processIdentifier: pid_t = 0
             let result = withCStringArray([executable.path] + arguments) { argv in
@@ -235,8 +246,7 @@ public final class OwnedProjectProcess: @unchecked Sendable {
                 }
             }
             guard result == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(result)) }
-            outputPipe.fileHandleForWriting.closeFile()
-            return (.init(processIdentifier: processIdentifier, label: label), outputPipe.fileHandleForReading)
+            return .init(processIdentifier: processIdentifier, label: label)
         }
         throw NSError(domain: NSPOSIXErrorDomain, code: Int(setupFailure))
     }
@@ -246,6 +256,17 @@ public final class OwnedProjectProcess: @unchecked Sendable {
         defer { condition.unlock() }
         _ = reapRootIfCompleteLocked()
         return savedExitCode
+    }
+
+    public func waitUntilExit() -> Int32? {
+        while true {
+            condition.lock()
+            let complete = reapRootIfCompleteLocked()
+            let status = savedExitCode
+            condition.unlock()
+            if complete { return status }
+            usleep(100_000)
+        }
     }
 
     public func isRunningAndReapedIfExited() -> Bool {
