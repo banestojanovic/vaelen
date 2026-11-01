@@ -55,7 +55,7 @@ Next: Start the separate public-beta readiness task from the clean `dev` branch.
 
 ## Cautions
 
-- The tree has a large uncommitted diff from earlier Valkey/backup work. Step 0 starts by committing it to a local archive branch; do not discard it before that.
+- Unrelated comment, historical audit/evidence, and development-tool changes remain in the local preservation stash listed above. Do not drop it until the owner decides whether to restore or remove that work.
 - A schema-13 state database exists. Never run an older app build against it.
 - Temp recovery roots may exist under `/private/tmp/vaelen-*`. Inspect ownership before deleting; they are not a task.
 - No installed-app, DNS, PF, trust, or credential state is changed by development work without an authorized, user-facing action.
