@@ -112,6 +112,56 @@ while True: time.sleep(1)
         XCTAssertEqual(kill(workerPID, 0), -1, "master-created worker must be gone after successful shutdown")
     }
 
+    func testProjectDevProcessCapturesOutputAndStopsOwnedDescendants() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-dev-process-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let childPIDFile = root.appendingPathComponent("child.pid")
+        let script = #"""
+import signal, subprocess, sys, time
+child = subprocess.Popen(['/bin/sleep', '30'])
+open(sys.argv[1], 'w').write(str(child.pid))
+print('Vite server ready', flush=True)
+signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
+while True: time.sleep(1)
+"""#
+        let (child, outputHandle) = try OwnedProjectProcess.launch(executable: URL(fileURLWithPath: "/usr/bin/python3"), arguments: ["-c", script, childPIDFile.path], workingDirectory: root, environment: ProcessInfo.processInfo.environment, label: "project command fixture")
+        let session = ProjectDevProcessSession(projectID: ProjectID(), projectName: "Fixture", projectPath: root.path, command: .vite, workingDirectory: root.path, child: child, outputHandle: outputHandle)
+        defer { _ = session.stop() }
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: childPIDFile.path) { usleep(20_000) }
+        usleep(100_000)
+        let workerPID = try XCTUnwrap(Int32(String(contentsOf: childPIDFile, encoding: .utf8)))
+        let running = session.snapshot()
+        XCTAssertTrue(running.output.contains("Vite server ready"))
+        XCTAssertEqual(running.processIdentifier, child.processIdentifier)
+        XCTAssertEqual(kill(workerPID, 0), 0)
+        XCTAssertEqual(kill(child.processIdentifier, SIGKILL), 0)
+        usleep(100_000)
+        let failed = session.snapshot()
+        XCTAssertEqual(failed.state, .failed)
+        XCTAssertEqual(failed.processIdentifier, nil)
+        XCTAssertTrue(failed.detail?.contains("child process is still running") == true, "Unexpected post-exit snapshot: \(String(describing: failed.detail)); descendants live: \(child.hasLiveOwnedDescendants)")
+        XCTAssertEqual(child.terminationStatus, 137)
+        XCTAssertEqual(kill(child.processIdentifier, 0), 0, "The exited leader must remain waitable while a descendant pins its process group")
+        XCTAssertTrue(session.stop(), "Stop must clean up a child left behind after the root command is killed externally; remaining descendants: \(child.hasLiveOwnedDescendants)")
+        XCTAssertEqual(session.snapshot().state, .stopped)
+        XCTAssertEqual(kill(child.processIdentifier, 0), -1)
+        XCTAssertEqual(kill(workerPID, 0), -1)
+    }
+
+    func testProjectDevProcessDrainsOutputAfterFastCommandExits() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("project-fast-command-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (child, outputHandle) = try OwnedProjectProcess.launch(executable: URL(fileURLWithPath: "/usr/bin/printf"), arguments: ["final-output"], workingDirectory: directory, environment: ProcessInfo.processInfo.environment, label: "fast project command fixture")
+        let session = ProjectDevProcessSession(projectID: ProjectID(), projectName: "Fixture", projectPath: directory.path, command: .vite, workingDirectory: directory.path, child: child, outputHandle: outputHandle)
+        usleep(100_000)
+        let snapshot = session.snapshot()
+        XCTAssertEqual(snapshot.state, .exited)
+        XCTAssertTrue(snapshot.outputComplete)
+        XCTAssertEqual(snapshot.output, "final-output")
+    }
+
     private func launchSleep() throws -> OwnedChildProcess {
         try OwnedChildProcess.launch(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"], label: "test sleep")
     }

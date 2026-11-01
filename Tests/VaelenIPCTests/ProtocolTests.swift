@@ -12,7 +12,7 @@ final class ProtocolTests: XCTestCase {
     }
 
     func testProjectObservationSnapshotAndReferenceRoundTrip() throws {
-        XCTAssertEqual(VaelenBuildInfo.schemaCompatibilityVersion, 8)
+        XCTAssertEqual(VaelenBuildInfo.schemaCompatibilityVersion, 9)
         let snapshotID = UUID()
         let begin = IPCRequest(method: .projectObservationSnapshot)
         let decodedBegin = try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(begin))
@@ -58,7 +58,7 @@ final class ProtocolTests: XCTestCase {
     }
 
     func testProjectPHPSelectionsRoundTripsThroughJSON() throws {
-        XCTAssertEqual(VaelenBuildInfo.schemaCompatibilityVersion, 8)
+        XCTAssertEqual(VaelenBuildInfo.schemaCompatibilityVersion, 9)
         let request = IPCRequest(method: .projectPHPSelections)
         let decodedRequest = try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(request))
         XCTAssertEqual(decodedRequest.knownMethod, .projectPHPSelections)
@@ -283,6 +283,13 @@ final class ProtocolTests: XCTestCase {
         let managedFollow = IPCRequest(method: .logsFollow, params: .logsTail(.init(id: "caddy", lines: 100, cursor: cursor)))
         XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(managedFollow)), managedFollow)
         let response = IPCResponse(id: UUID(), result: .projectLogs(.init(projectLogs: [CoreLogEntry(id: "project:/tmp/shop:storage/logs/laravel.log", title: "Shop · storage/logs/laravel.log", service: "Project", status: .available, sizeBytes: 20, projectPath: "/tmp/shop", relativePath: "storage/logs/laravel.log")])))
+        XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
+    }
+    func testProjectDevProcessRequestAndResultRoundTripThroughJSON() throws {
+        let request = IPCRequest(method: .projectDevProcess, params: .projectDevProcess(.init(selector: "Shop", workingDirectory: "/tmp/shop", command: .queueWorker, action: .start)))
+        XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(request)), request)
+        let snapshot = ProjectDevProcessSnapshot(projectName: "Shop", projectPath: "/tmp/shop", command: .queueWorker, commandLine: "php artisan queue:work", workingDirectory: "/tmp/shop", state: .running, output: "worker started")
+        let response = IPCResponse(id: UUID(), result: .projectDevProcess(.init(process: snapshot)))
         XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
     }
 }

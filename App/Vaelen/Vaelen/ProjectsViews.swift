@@ -73,6 +73,15 @@ struct ProjectsView: View {
                 }
             }
             .frame(maxHeight: .infinity)
+            .task(id: projects.map(\.path).joined(separator: "\u{0}")) {
+                await model.refreshProjectDevProcesses(projects, includeStopped: true)
+                while !Task.isCancelled {
+                    if model.hasActiveProjectDevProcesses(in: projects) {
+                        await model.refreshProjectDevProcesses(projects)
+                    }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
         }
     }
 
@@ -378,6 +387,7 @@ struct ProjectCard: View {
                     .accessibilityElement(children: .combine)
                 }
             }
+            ProjectDevProcessControls(project: project, model: model)
             HStack(spacing: 12) {
                 Button {
                     model.openProjectFolder(project)
@@ -431,6 +441,84 @@ struct ProjectCard: View {
         return values.isEmpty ? nil : values.joined(separator: " · ")
     }
 
+private struct ProjectDevProcessControls: View {
+    let project: ProjectWire
+    let model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Development Processes").font(.caption.weight(.semibold))
+            ForEach(ProjectDevProcessCommand.allCases, id: \.rawValue) { command in
+                processRow(command)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private func processRow(_ command: ProjectDevProcessCommand) -> some View {
+        let snapshot = model.projectDevProcess(command, for: project)
+        let busy = model.projectDevProcessIsBusy(command, for: project)
+        let canRun = project.registration == ProjectRegistrationKind.linked.rawValue && project.availability == PathAvailability.available.rawValue
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text(command.title).font(.caption.weight(.medium))
+                Text(statusTitle(snapshot?.state ?? .stopped, exitCode: snapshot?.exitCode))
+                    .font(.caption2).foregroundStyle(statusColor(snapshot?.state ?? .stopped))
+                Spacer()
+                if snapshot?.state == .running || snapshot?.state == .failed {
+                    Button("Stop", systemImage: "stop.fill") { Task { await model.stopProjectDevProcess(command, for: project) } }
+                        .controlSize(.small).disabled(busy)
+                } else {
+                    Button("Start", systemImage: "play.fill") { Task { await model.startProjectDevProcess(command, for: project) } }
+                        .controlSize(.small).disabled(busy || !canRun)
+                }
+            }
+            Text("\(command.commandLine)  ·  \(project.path)")
+                .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                .textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+            if let detail = snapshot?.detail {
+                Label(detail, systemImage: "exclamationmark.triangle")
+                    .font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            let errorKey = project.path + "\u{0}" + command.rawValue
+            if let error = model.projectDevProcessErrors[errorKey] {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            if let output = snapshot?.output, !output.isEmpty {
+                ScrollView([.vertical, .horizontal]) {
+                    Text(output).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(6)
+                }
+                .frame(maxHeight: 110)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+                .accessibilityLabel("\(command.title) output")
+            }
+            if busy { ProgressView("Working…").controlSize(.small) }
+        }
+        .padding(7)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func statusTitle(_ state: ProjectDevProcessState, exitCode: Int32?) -> String {
+        switch state {
+        case .stopped: "Stopped"
+        case .running: "Running"
+        case .exited: "Exited successfully"
+        case .failed: exitCode.map { "Failed · exit \($0)" } ?? "Failed"
+        }
+    }
+
+    private func statusColor(_ state: ProjectDevProcessState) -> Color {
+        switch state {
+        case .running: .green
+        case .failed: .orange
+        case .stopped, .exited: .secondary
+        }
+    }
 }
 
 private struct FrameworkLogo {

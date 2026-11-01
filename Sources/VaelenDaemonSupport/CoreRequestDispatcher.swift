@@ -82,6 +82,18 @@ enum ProjectObservationSnapshotFreshness {
 }
 
 public actor CoreRequestDispatcher {
+    private struct ProjectDevProcessKey: Hashable {
+        let projectID: ProjectID
+        let command: ProjectDevProcessCommand
+    }
+    private struct ProjectDevProcessLaunchKey: Hashable {
+        let projectIdentity: String
+        let command: ProjectDevProcessCommand
+    }
+    private struct ProjectDevProcessLaunch: Sendable {
+        let id: UUID
+        let task: Task<ProjectDevProcessSession, Error>
+    }
     private struct ProjectAdoptionSession {
         let createdAt: Date
         let project: ProjectEnvironmentIdentity
@@ -132,6 +144,10 @@ public actor CoreRequestDispatcher {
     private var projectObservationSnapshots: [UUID: (createdAt: Date, observations: ProjectReportObservations)] = [:]
     private var projectAdoptionSessions: [UUID: ProjectAdoptionSession] = [:]
     private var projectReadinessTestOverride: ProjectReadinessTestOverride?
+    private var projectDevProcesses: [ProjectDevProcessKey: ProjectDevProcessSession] = [:]
+    private var projectDevProcessLaunches: [ProjectDevProcessLaunchKey: ProjectDevProcessLaunch] = [:]
+    private var stoppingProjectIDs = Set<ProjectID>()
+    private var stoppingProjectPaths = Set<String>()
     func setProjectReadinessTestOverride(_ value: ProjectReadinessTestOverride?) { projectReadinessTestOverride = value }
     private let logger = Logger(subsystem: "dev.vaelen.daemon", category: "registry")
     private let standardPortsLogger = Logger(subsystem: "dev.vaelen.daemon", category: "standard-ports")
@@ -335,6 +351,25 @@ public actor CoreRequestDispatcher {
                             || project.id.map { routeProjectIDs.contains($0.rawValue) } == true
                     }
                 }
+                if let project = linkedBeforeUnlink, let projectID = project.id {
+                    stoppingProjectIDs.insert(projectID)
+                    stoppingProjectPaths.insert(project.rootPath.string)
+                    defer {
+                        stoppingProjectIDs.remove(projectID)
+                        stoppingProjectPaths.remove(project.rootPath.string)
+                    }
+                    try await stopProjectDevProcesses(projectID: projectID, projectPath: project.rootPath.string, removeHistory: true)
+                    if let name = params.name { try await registry.unlink(name: name) }
+                    else { try await registry.unlink(path: params.path ?? params.workingDirectory, workingDirectory: params.workingDirectory) }
+                    if let projectID = linkedBeforeUnlink?.id?.rawValue, let routeRepository {
+                        try routeRepository.disassociateProject(projectID: projectID)
+                        for (routeID, intent) in Array(routeIntents) where intent.projectID == projectID {
+                            routeIntents[routeID] = RouteIntent(route: intent.route, projectPath: intent.projectPath)
+                        }
+                    }
+                    logger.info("Project unlinked")
+                    return (.init(id: request.id, result: .projectMutation(.init(project: nil, created: false))), true)
+                }
                 if let name = params.name { try await registry.unlink(name: name) }
                 else { try await registry.unlink(path: params.path ?? params.workingDirectory, workingDirectory: params.workingDirectory) }
                 if let projectID = linkedBeforeUnlink?.id?.rawValue, let routeRepository {
@@ -360,6 +395,10 @@ public actor CoreRequestDispatcher {
                 let snapshotID = UUID()
                 projectObservationSnapshots[snapshotID] = (now, observations)
                 return (.init(id: request.id, result: .projectObservationSnapshot(.init(snapshotID: snapshotID))), true)
+            case .projectDevProcess:
+                let params = try request.params?.decode(ProjectDevProcessRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "Project process parameters are required.") }()
+                let snapshot = try await projectDevProcess(params)
+                return (.init(id: request.id, result: .projectDevProcess(.init(process: snapshot))), true)
             case .projectStatus, .projectInspect, .projectDoctor:
                 let params = try request.params?.decode(ProjectEnvironmentRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "Project environment parameters are required.") }()
                 let project = try await resolveProject(selector: params.selector, workingDirectory: params.workingDirectory)
@@ -448,14 +487,14 @@ public actor CoreRequestDispatcher {
                 return (.init(id: request.id, result: .projectAdoptionApply(.init(identity: session.project, manifestCreated: true, claimedServices: params.spec.services, selectedRoutes: params.selectedRouteIDs))), true)
             case .projectPlan, .projectActivate, .projectDown:
                 let params = try request.params?.decode(ProjectEnvironmentRequest.self) ?? { throw IPCErrorPayload(code: .invalidRequest, message: "Project reconciliation parameters are required.") }()
+                if method == .projectDown {
+                    return (.init(id: request.id, result: .projectActivation(.init(execution: try await deactivateProject(params)))), true)
+                }
                 let project = try await resolveProject(selector: params.selector, workingDirectory: params.workingDirectory)
                 guard project.registrationKind == .linked, project.id != nil else { throw IPCErrorPayload(code: .invalidRequest, message: "Project reconciliation requires a registered linked project.") }
                 if method == .projectPlan {
                     let report = try await projectEnvironmentReport(for: project)
                     return (.init(id: request.id, result: .projectPlan(.init(plan: ProjectReconciliationPlanner().plan(report: report)))), true)
-                }
-                if method == .projectDown {
-                    return (.init(id: request.id, result: .projectActivation(.init(execution: try await deactivate(project: project)))), true)
                 }
                 return (.init(id: request.id, result: .projectActivation(.init(execution: try await activate(project: project)))), true)
             case .projectPHP:
@@ -1714,6 +1753,13 @@ public actor CoreRequestDispatcher {
             catch { outcomes.append(.init(component: name, succeeded: false, detail: String(describing: error))) }
         }
 
+        do {
+            let stopped = try await stopAllProjectDevProcesses()
+            outcomes.append(.init(component: "project-dev-processes", succeeded: true, detail: stopped == 0 ? "No project commands were running." : "Stopped \(stopped) project command(s)."))
+        } catch {
+            outcomes.append(.init(component: "project-dev-processes", succeeded: false, detail: String(describing: error)))
+        }
+
         if let php {
             let packages = php.installedVersions()
             if packages.isEmpty { outcomes.append(.init(component: "php-fpm", succeeded: true, detail: "No installed managed PHP runtimes.")) }
@@ -2064,6 +2110,267 @@ public actor CoreRequestDispatcher {
         )
     }
 
+    private func projectDevProcess(_ request: ProjectDevProcessRequest) async throws -> ProjectDevProcessSnapshot {
+        let requestedPath = CanonicalPathService().canonicalize(request.workingDirectory).string
+        if request.action == .start {
+            let project = try await resolveProject(selector: request.selector, workingDirectory: request.workingDirectory)
+            guard project.registrationKind == .linked, project.availability == .available, let projectID = project.id else {
+                throw ProjectDevProcessError.unavailable("Link an available project folder before starting project commands.")
+            }
+            let launchKey = ProjectDevProcessLaunchKey(projectIdentity: "id:\(projectID.rawValue.uuidString.lowercased())", command: request.command)
+            guard !stoppingProjectPaths.contains(requestedPath), !stoppingProjectPaths.contains(project.rootPath.string), !stoppingProjectIDs.contains(projectID) else {
+                throw ProjectDevProcessError.unavailable("This project is stopping. Retry after project cleanup completes.")
+            }
+            let launch: ProjectDevProcessLaunch
+            if let existing = projectDevProcessLaunches[launchKey] {
+                launch = existing
+            } else {
+                let id = UUID()
+                let task = Task { try await self.launchProjectDevProcess(request, project: project, requestedPath: requestedPath) }
+                launch = ProjectDevProcessLaunch(id: id, task: task)
+                projectDevProcessLaunches[launchKey] = launch
+            }
+            do {
+                let session = try await launch.task.value
+                recordProjectDevProcessLaunch(session, launchKey: launchKey, launchID: launch.id)
+                return session.snapshot()
+            } catch {
+                if projectDevProcessLaunches[launchKey]?.id == launch.id { projectDevProcessLaunches.removeValue(forKey: launchKey) }
+                throw error
+            }
+        }
+        if request.action == .stop {
+            stoppingProjectPaths.insert(requestedPath)
+            defer { stoppingProjectPaths.remove(requestedPath) }
+            let project = try? await resolveProject(selector: request.selector, workingDirectory: request.workingDirectory)
+            let requestedProjectID = project?.id ?? request.selector.flatMap(UUID.init(uuidString:)).map(ProjectID.init(rawValue:))
+            if let requestedProjectID { stoppingProjectIDs.insert(requestedProjectID) }
+            defer { if let requestedProjectID { stoppingProjectIDs.remove(requestedProjectID) } }
+            if let requestedProjectID {
+                let launchKey = ProjectDevProcessLaunchKey(projectIdentity: "id:\(requestedProjectID.rawValue.uuidString.lowercased())", command: request.command)
+                if let launch = projectDevProcessLaunches[launchKey] {
+                    do {
+                        let pendingSession = try await launch.task.value
+                        let stopped = pendingSession.stop()
+                        projectDevProcesses[ProjectDevProcessKey(projectID: requestedProjectID, command: request.command)] = pendingSession
+                        if projectDevProcessLaunches[launchKey]?.id == launch.id { projectDevProcessLaunches.removeValue(forKey: launchKey) }
+                        guard stopped else { return pendingSession.snapshot() }
+                    } catch {
+                        if projectDevProcessLaunches[launchKey]?.id == launch.id { projectDevProcessLaunches.removeValue(forKey: launchKey) }
+                    }
+                }
+            }
+            let session = requestedProjectID.flatMap { projectDevProcesses[ProjectDevProcessKey(projectID: $0, command: request.command)] }
+                ?? projectDevProcesses.values.first { $0.projectPath == requestedPath && $0.command == request.command }
+            guard let session else { return stoppedProjectDevProcessSnapshot(requestedPath, name: URL(fileURLWithPath: requestedPath).lastPathComponent, command: request.command) }
+            guard session.stop() else { return session.snapshot() }
+            return session.snapshot()
+        }
+        let project = try await resolveProject(selector: request.selector, workingDirectory: request.workingDirectory)
+        guard project.registrationKind == .linked, let projectID = project.id else {
+            throw ProjectDevProcessError.unavailable("Link this project before inspecting its commands.")
+        }
+        let key = ProjectDevProcessKey(projectID: projectID, command: request.command)
+        let resolvedLaunchKey = ProjectDevProcessLaunchKey(projectIdentity: "id:\(projectID.rawValue.uuidString.lowercased())", command: request.command)
+        if let launch = projectDevProcessLaunches[resolvedLaunchKey] {
+            let session = try await launch.task.value
+            recordProjectDevProcessLaunch(session, launchKey: resolvedLaunchKey, launchID: launch.id)
+        }
+        return projectDevProcesses[key]?.snapshot() ?? stoppedProjectDevProcess(project, command: request.command)
+    }
+
+    private func recordProjectDevProcessLaunch(_ session: ProjectDevProcessSession, launchKey: ProjectDevProcessLaunchKey, launchID: UUID) {
+        guard projectDevProcessLaunches[launchKey]?.id == launchID else { return }
+        projectDevProcesses[ProjectDevProcessKey(projectID: session.projectID, command: session.command)] = session
+        projectDevProcessLaunches.removeValue(forKey: launchKey)
+    }
+
+    private func launchProjectDevProcess(_ request: ProjectDevProcessRequest, project: Project, requestedPath: String) async throws -> ProjectDevProcessSession {
+        guard let projectID = project.id else { throw ProjectDevProcessError.unavailable("Link an available project folder before starting project commands.") }
+        guard !stoppingProjectIDs.contains(projectID), !stoppingProjectPaths.contains(project.rootPath.string), !stoppingProjectPaths.contains(requestedPath) else {
+            throw ProjectDevProcessError.unavailable("This project is stopping. Retry after project cleanup completes.")
+        }
+        let key = ProjectDevProcessKey(projectID: projectID, command: request.command)
+        if let existing = projectDevProcesses[key] {
+            let snapshot = existing.snapshot()
+            if snapshot.state == .running { return existing }
+            if existing.child.hasLiveOwnedDescendants {
+                throw ProjectDevProcessError.unavailable("A child process from the previous run is still alive. Stop it before starting another run.")
+            }
+            projectDevProcesses.removeValue(forKey: key)
+        }
+        let root = URL(fileURLWithPath: project.rootPath.string, isDirectory: true).standardizedFileURL
+        guard root.resolvingSymlinksInPath().standardizedFileURL.path == project.rootPath.string else {
+            throw ProjectDevProcessError.unavailable("The project folder now resolves through a symbolic link. Relink it before starting a command.")
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw ProjectDevProcessError.unavailable("The project folder is unavailable.")
+        }
+        let launch = try await projectDevProcessLaunch(request.command, project: project)
+        guard !shutdownBegun, !parentExitRequested, !stoppingProjectIDs.contains(projectID), !stoppingProjectPaths.contains(root.path), !stoppingProjectPaths.contains(requestedPath) else {
+            throw ProjectDevProcessError.unavailable("This project is stopping. Retry after project cleanup completes.")
+        }
+        let (child, outputHandle) = try OwnedProjectProcess.launch(
+            executable: URL(fileURLWithPath: launch.executable),
+            arguments: launch.arguments,
+            workingDirectory: root,
+            environment: launch.environment,
+            label: "\(project.name) · \(request.command.title)"
+        )
+        return ProjectDevProcessSession(projectID: projectID, projectName: project.name, projectPath: root.path, command: request.command, workingDirectory: root.path, child: child, outputHandle: outputHandle)
+    }
+
+    private func projectDevProcessLaunch(_ command: ProjectDevProcessCommand, project: Project) async throws -> (executable: String, arguments: [String], environment: [String: String]) {
+        let root = URL(fileURLWithPath: project.rootPath.string, isDirectory: true)
+        var environment = ProcessInfo.processInfo.environment
+        switch command {
+        case .vite:
+            let packageFile = root.appendingPathComponent("package.json")
+            guard let packageData = try? Data(contentsOf: packageFile),
+                  let package = try? JSONSerialization.jsonObject(with: packageData) as? [String: Any],
+                  let scripts = package["scripts"] as? [String: Any],
+                  let devScript = scripts["dev"] as? String, !devScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ProjectDevProcessError.unavailable("This project has no package.json scripts.dev command.")
+            }
+            let records = try await registry.nodeRecords()
+            let manager = node
+            let resolution = try await Task.detached(priority: .utility) {
+                try manager.resolution(records: records, workingDirectory: project.rootPath.string)
+            }.value
+            let nodeExecutable: String
+            let npmScript: String
+            let useNPMExecutable: Bool
+            switch resolution {
+            case .managed(let identity, let executable):
+                nodeExecutable = executable
+                npmScript = manager.packagesURL.appendingPathComponent(identity.version.description, isDirectory: true)
+                    .appendingPathComponent("lib/node_modules/npm/bin/npm-cli.js").path
+                useNPMExecutable = false
+            case .invocationPATH:
+                let searchPath = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+                guard let resolvedNode = Self.findExecutable(named: "node", searchPath: searchPath) else {
+                    throw ProjectDevProcessError.unavailable("No project Node selection is available and Node could not be resolved from the Core PATH.")
+                }
+                nodeExecutable = resolvedNode
+                let siblingNPM = URL(fileURLWithPath: resolvedNode).deletingLastPathComponent().appendingPathComponent("npm").path
+                guard FileManager.default.isExecutableFile(atPath: siblingNPM) else {
+                    throw ProjectDevProcessError.unavailable("The selected Node installation has no matching npm executable.")
+                }
+                npmScript = siblingNPM
+                useNPMExecutable = true
+            }
+            let nodeDirectory = URL(fileURLWithPath: nodeExecutable).deletingLastPathComponent().path
+            let priorPath = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+            environment["PATH"] = nodeDirectory + ":" + priorPath
+            environment["NODE"] = nodeExecutable
+            return useNPMExecutable
+                ? (npmScript, ["run", "dev"], environment)
+                : (nodeExecutable, [npmScript, "run", "dev"], environment)
+        case .queueWorker:
+            let artisan = root.appendingPathComponent("artisan")
+            guard FileManager.default.fileExists(atPath: artisan.path) else {
+                throw ProjectDevProcessError.unavailable("This project has no artisan command.")
+            }
+            guard let php else { throw ProjectDevProcessError.unavailable("The managed PHP runtime is unavailable.") }
+            let phpVersion: String?
+            if let projectID = project.id, let override = try await registry.phpOverride(for: projectID) { phpVersion = override }
+            else { phpVersion = php.defaultVersion() }
+            guard let phpVersion else { throw ProjectDevProcessError.unavailable("Select or install a PHP version before starting a queue worker.") }
+            let commandLine = try php.commandLine(requestedVersion: phpVersion, arguments: ["artisan", "queue:work"])
+            environment["PHP_INI_SCAN_DIR"] = ""
+            return (commandLine.executable, commandLine.arguments, environment)
+        }
+    }
+
+    private static func findExecutable(named name: String, searchPath: String) -> String? {
+        for directory in searchPath.split(separator: ":", omittingEmptySubsequences: false) where !directory.isEmpty {
+            let candidate = URL(fileURLWithPath: String(directory), isDirectory: true).appendingPathComponent(name).path
+            if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
+        }
+        return nil
+    }
+
+    private func stoppedProjectDevProcess(_ project: Project, command: ProjectDevProcessCommand) -> ProjectDevProcessSnapshot {
+        .init(projectName: project.name, projectPath: project.rootPath.string, command: command, commandLine: command.commandLine, workingDirectory: project.rootPath.string, state: .stopped, output: "")
+    }
+
+    private func stoppedProjectDevProcessSnapshot(_ path: String, name: String, command: ProjectDevProcessCommand) -> ProjectDevProcessSnapshot {
+        .init(projectName: name, projectPath: path, command: command, commandLine: command.commandLine, workingDirectory: path, state: .stopped, output: "")
+    }
+
+    private func stopProjectDevProcesses(projectID: ProjectID, projectPath: String, removeHistory: Bool = false) async throws -> Int {
+        let launches = Array(projectDevProcessLaunches)
+        for (launchKey, launch) in launches {
+            do {
+                let session = try await launch.task.value
+                projectDevProcesses[ProjectDevProcessKey(projectID: session.projectID, command: session.command)] = session
+            } catch {}
+            if projectDevProcessLaunches[launchKey]?.id == launch.id { projectDevProcessLaunches.removeValue(forKey: launchKey) }
+        }
+        var stopped = 0
+        let sessions = projectDevProcesses.filter { $0.key.projectID == projectID }
+        var failures = [String]()
+        for (key, session) in sessions {
+            let snapshot = session.snapshot()
+            var mayRemoveHistory = removeHistory
+            if snapshot.state == .running || session.child.hasLiveOwnedDescendants {
+                if session.stop() { stopped += 1 }
+                else {
+                    mayRemoveHistory = false
+                    failures.append("\(session.command.title) could not be stopped and verified.")
+                }
+            }
+            if mayRemoveHistory { projectDevProcesses.removeValue(forKey: key) }
+        }
+        if !failures.isEmpty { throw ProjectDevProcessError.stopFailed(failures.joined(separator: " ")) }
+        return stopped
+    }
+
+    private func stopAllProjectDevProcesses() async throws -> Int {
+        let launches = Array(projectDevProcessLaunches)
+        for (launchKey, launch) in launches {
+            do {
+                let session = try await launch.task.value
+                projectDevProcesses[ProjectDevProcessKey(projectID: session.projectID, command: session.command)] = session
+            } catch {}
+            if projectDevProcessLaunches[launchKey]?.id == launch.id { projectDevProcessLaunches.removeValue(forKey: launchKey) }
+        }
+        var stopped = 0
+        var failures = [String]()
+        for session in projectDevProcesses.values {
+            let snapshot = session.snapshot()
+            if snapshot.state == .running || session.child.hasLiveOwnedDescendants {
+                if session.stop() { stopped += 1 }
+                else { failures.append("\(session.projectName) · \(session.command.title) could not be stopped and verified.") }
+            }
+        }
+        if !failures.isEmpty { throw ProjectDevProcessError.stopFailed(failures.joined(separator: " ")) }
+        return stopped
+    }
+
+    private func deactivateProject(_ request: ProjectEnvironmentRequest) async throws -> ProjectReconciliationExecutionResult {
+        let requestedPath = CanonicalPathService().canonicalize(request.workingDirectory).string
+        let requestedID = request.selector.flatMap(UUID.init(uuidString:)).map(ProjectID.init(rawValue:))
+        stoppingProjectPaths.insert(requestedPath)
+        if let requestedID { stoppingProjectIDs.insert(requestedID) }
+        defer {
+            stoppingProjectPaths.remove(requestedPath)
+            if let requestedID { stoppingProjectIDs.remove(requestedID) }
+        }
+        let project = try await resolveProject(selector: request.selector, workingDirectory: request.workingDirectory)
+        guard project.registrationKind == .linked, let projectID = project.id else {
+            throw IPCErrorPayload(code: .invalidRequest, message: "Project reconciliation requires a registered linked project.")
+        }
+        stoppingProjectPaths.insert(project.rootPath.string)
+        stoppingProjectIDs.insert(projectID)
+        defer {
+            stoppingProjectPaths.remove(project.rootPath.string)
+            stoppingProjectIDs.remove(projectID)
+        }
+        return try await deactivate(project: project)
+    }
+
     private func deactivate(project: Project) async throws -> ProjectReconciliationExecutionResult {
         let planner = ProjectReconciliationPlanner()
         let initial = planner.plan(report: try await projectEnvironmentReport(for: project))
@@ -2071,6 +2378,10 @@ public actor CoreRequestDispatcher {
         let finalInitial = planner.plan(report: fresh)
         guard let projectID = project.id else {
             return .init(initialPlan: initial, operations: [.init(operationID: "project.down", state: .failed, message: "Project service claims are unavailable.", verified: false)], finalPlan: finalInitial, state: .failed)
+        }
+        do { _ = try await stopProjectDevProcesses(projectID: projectID, projectPath: project.rootPath.string) }
+        catch {
+            return .init(initialPlan: initial, operations: [.init(operationID: "project.down.processes", state: .failed, message: "Project commands could not be stopped: \(error.localizedDescription)", verified: false)], finalPlan: finalInitial, state: .failed)
         }
         let summary: ProjectServiceReleaseSummary
         do { summary = try projectServiceBindings.releaseProjectClaims(projectID: projectID) }

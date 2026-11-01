@@ -7,7 +7,7 @@ public enum ProtocolVersion: Int, Codable, Sendable {
 
 public enum IPCCompatibility {
 
-    public static let schemaVersion = 8
+    public static let schemaVersion = 9
 }
 
 public struct ClientIdentity: Codable, Equatable, Sendable {
@@ -74,6 +74,7 @@ public enum CoreMethod: String, Sendable {
     case projectPlan = "project.plan"
     case projectActivate = "project.activate"
     case projectDown = "project.down"
+    case projectDevProcess = "project.dev-process"
     case projectPHP = "project.php"
     case projectPHPSelections = "project.php.selections"
     case pathPark = "path.park"
@@ -172,6 +173,7 @@ public enum RequestParams: Codable, Equatable, Sendable {
     case logsProjectSources(ProjectLogSourcesRequest)
     case logsProjectSource(ProjectLogSourceRequest)
     case logsProjectTail(ProjectLogTailRequest)
+    case projectDevProcess(ProjectDevProcessRequest)
     case serviceInstanceLifecycle(ServiceInstanceLifecycleRequest)
     case serviceDataBackup(ServiceDataBackupRequest)
     case empty
@@ -205,6 +207,7 @@ public enum RequestParams: Codable, Equatable, Sendable {
         case .logsProjectSources(let value): try value.encode(to: encoder)
         case .logsProjectSource(let value): try value.encode(to: encoder)
         case .logsProjectTail(let value): try value.encode(to: encoder)
+        case .projectDevProcess(let value): try value.encode(to: encoder)
         case .serviceInstanceLifecycle(let value): try value.encode(to: encoder)
         case .serviceDataBackup(let value): try value.encode(to: encoder)
         case .empty: try EmptyParams().encode(to: encoder)
@@ -225,6 +228,7 @@ public enum RequestParams: Codable, Equatable, Sendable {
             if fields["settings"] != nil, let params = try? IPCCodec.decode(PHPConfigurationUpdateRequest.self, from: IPCCodec.encode(value)) {
                 self = .phpConfigurationUpdate(params); return
             }
+            if fields["command"] != nil, fields["action"] != nil, fields["workingDirectory"] != nil, let params = try? IPCCodec.decode(ProjectDevProcessRequest.self, from: IPCCodec.encode(value)) { self = .projectDevProcess(params); return }
             if fields["workingDirectory"] != nil, fields["selector"] != nil, let params = try? IPCCodec.decode(ProjectPHPRequest.self, from: IPCCodec.encode(value)) { self = .projectPHP(params); return }
             if fields["confirmation"] != nil, let params = try? IPCCodec.decode(ProjectAdoptionApplyRequest.self, from: IPCCodec.encode(value)) { self = .projectAdoptionApply(params); return }
             if fields["workingDirectory"] != nil, fields["selector"] != nil, let params = try? IPCCodec.decode(ProjectEnvironmentRequest.self, from: IPCCodec.encode(value)) { self = .projectAdoptionPreview(params); return }
@@ -629,6 +633,13 @@ public struct LogsTailRequest: Codable, Equatable, Sendable { public let id: Str
 public struct ProjectLogSourcesRequest: Codable, Equatable, Sendable { public let projectPath: String; public init(projectPath: String) { self.projectPath = projectPath } }
 public struct ProjectLogSourceRequest: Codable, Equatable, Sendable { public let projectPath: String; public let relativePath: String; public init(projectPath: String, relativePath: String) { self.projectPath = projectPath; self.relativePath = relativePath } }
 public struct ProjectLogTailRequest: Codable, Equatable, Sendable { public let projectPath: String; public let relativePath: String; public let lines: Int; public let cursor: CoreLogCursor?; public init(projectPath: String, relativePath: String, lines: Int, cursor: CoreLogCursor? = nil) { self.projectPath = projectPath; self.relativePath = relativePath; self.lines = lines; self.cursor = cursor } }
+public struct ProjectDevProcessRequest: Codable, Equatable, Sendable {
+    public let command: ProjectDevProcessCommand
+    public let action: ProjectDevProcessAction
+    public init(selector: String?, workingDirectory: String, command: ProjectDevProcessCommand, action: ProjectDevProcessAction) {
+public struct ProjectDevProcessResult: Codable, Equatable, Sendable {
+    public let process: ProjectDevProcessSnapshot
+    public init(process: ProjectDevProcessSnapshot) { self.process = process }
 public struct LogsCatalogResult: Codable, Equatable, Sendable { public let logs: [CoreLogEntry]; public init(logs: [CoreLogEntry]) { self.logs = logs } }
 public struct ProjectLogsCatalogResult: Codable, Equatable, Sendable { public let projectLogs: [CoreLogEntry]; public init(projectLogs: [CoreLogEntry]) { self.projectLogs = projectLogs } }
 public struct ProjectLogSourceResult: Codable, Equatable, Sendable { public let source: CoreLogEntry; public init(source: CoreLogEntry) { self.source = source } }
@@ -782,6 +793,7 @@ public enum ResponseResult: Codable, Equatable, Sendable {
     case logsTail(LogsTailResult)
     case projectLogs(ProjectLogsCatalogResult)
     case projectLogSource(ProjectLogSourceResult)
+    case projectDevProcess(ProjectDevProcessResult)
     case serviceInstances(ServiceInstanceInventoryResult)
     case serviceInstanceLifecycle(ServiceInstanceLifecycleResult)
     case serviceDataBackup(ServiceDataBackupResult)
@@ -834,6 +846,7 @@ public enum ResponseResult: Codable, Equatable, Sendable {
         case .logsTail(let value): try value.encode(to: encoder)
         case .projectLogs(let value): try value.encode(to: encoder)
         case .projectLogSource(let value): try value.encode(to: encoder)
+        case .projectDevProcess(let value): try value.encode(to: encoder)
         case .serviceInstances(let value): try value.encode(to: encoder)
         case .serviceInstanceLifecycle(let value): try value.encode(to: encoder)
         case .serviceDataBackup(let value): try value.encode(to: encoder)
@@ -890,6 +903,7 @@ public enum ResponseResult: Codable, Equatable, Sendable {
         else if fields["logs"] != nil, let result = try? IPCCodec.decode(LogsCatalogResult.self, from: data) { self = .logsCatalog(result) }
         else if fields["projectLogs"] != nil, let result = try? IPCCodec.decode(ProjectLogsCatalogResult.self, from: data) { self = .projectLogs(result) }
         else if fields["source"] != nil, let result = try? IPCCodec.decode(ProjectLogSourceResult.self, from: data) { self = .projectLogSource(result) }
+        else if fields["process"] != nil, let result = try? IPCCodec.decode(ProjectDevProcessResult.self, from: data) { self = .projectDevProcess(result) }
         else if fields["tail"] != nil, let result = try? IPCCodec.decode(LogsTailResult.self, from: data) { self = .logsTail(result) }
         else if fields["entries"] != nil, let result = try? IPCCodec.decode(ServiceInstanceInventoryResult.self, from: data) { self = .serviceInstances(result) }
         else if fields["backupAction"] != nil, let result = try? IPCCodec.decode(ServiceDataBackupResult.self, from: data) { self = .serviceDataBackup(result) }

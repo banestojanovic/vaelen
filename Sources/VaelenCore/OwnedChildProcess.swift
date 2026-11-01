@@ -190,3 +190,169 @@ public final class OwnedChildProcess: @unchecked Sendable {
         return descendantsAreGone(descendants)
     }
 }
+
+public final class OwnedProjectProcess: @unchecked Sendable {
+    public let processIdentifier: Int32
+    public let label: String
+    private let condition = NSCondition()
+    private var rootExited = false
+    private var rootReaped = false
+    private var groupReleased = false
+    private var savedExitCode: Int32?
+
+    private init(processIdentifier: Int32, label: String) {
+        self.processIdentifier = processIdentifier
+        self.label = label
+    }
+
+    public static func launch(executable: URL, arguments: [String], workingDirectory: URL, environment: [String: String], label: String) throws -> (process: OwnedProjectProcess, outputHandle: FileHandle) {
+        let outputPipe = Pipe()
+        let readDescriptor = outputPipe.fileHandleForReading.fileDescriptor
+        let writeDescriptor = outputPipe.fileHandleForWriting.fileDescriptor
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        guard posix_spawn_file_actions_init(&actions) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        guard posix_spawnattr_init(&attributes) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { posix_spawnattr_destroy(&attributes) }
+        let setupResults = [
+            posix_spawn_file_actions_adddup2(&actions, writeDescriptor, STDOUT_FILENO),
+            posix_spawn_file_actions_adddup2(&actions, writeDescriptor, STDERR_FILENO),
+            posix_spawn_file_actions_addclose(&actions, readDescriptor),
+            posix_spawn_file_actions_addclose(&actions, writeDescriptor),
+            posix_spawn_file_actions_addchdir_np(&actions, workingDirectory.path),
+            posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)),
+            posix_spawnattr_setpgroup(&attributes, 0)
+        ]
+        guard let setupFailure = setupResults.first(where: { $0 != 0 }) else {
+            let launchEnvironment = environment.map { "\($0.key)=\($0.value)" }.sorted()
+            var processIdentifier: pid_t = 0
+            let result = withCStringArray([executable.path] + arguments) { argv in
+                withCStringArray(launchEnvironment) { envp in
+                    executable.path.withCString { path in
+                        posix_spawn(&processIdentifier, path, &actions, &attributes, argv, envp)
+                    }
+                }
+            }
+            guard result == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(result)) }
+            outputPipe.fileHandleForWriting.closeFile()
+            return (.init(processIdentifier: processIdentifier, label: label), outputPipe.fileHandleForReading)
+        }
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(setupFailure))
+    }
+
+    public var terminationStatus: Int32? {
+        condition.lock()
+        defer { condition.unlock() }
+        _ = reapRootIfCompleteLocked()
+        return savedExitCode
+    }
+
+    public func isRunningAndReapedIfExited() -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        if groupReleased { return false }
+        let running = rootIsRunningLocked()
+        if !running { _ = reapRootIfCompleteLocked() }
+        return running
+    }
+
+    public var hasLiveOwnedDescendants: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        guard !groupReleased else { return false }
+        guard !rootIsRunningLocked() else { return false }
+        guard let members = processGroupMembersLocked() else { return true }
+        return members.contains { $0 != processIdentifier }
+    }
+
+    public func terminateAndWait(timeout: TimeInterval = 4, signal: Int32 = SIGTERM) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        var escalated = signal == SIGKILL
+        condition.lock()
+        if groupReleased { condition.unlock(); return true }
+        signalOwnedGroupLocked(signal)
+        condition.unlock()
+
+        let escalationDate = Date().addingTimeInterval(min(2, timeout / 2))
+        repeat {
+            condition.lock()
+            let running = rootIsRunningLocked()
+            let complete = !running && reapRootIfCompleteLocked()
+            if !complete && !escalated && Date() >= escalationDate {
+                signalOwnedGroupLocked(SIGKILL)
+                escalated = true
+            }
+            condition.unlock()
+            if complete { return true }
+            usleep(20_000)
+        } while Date() < deadline
+        return false
+    }
+
+    private func signalOwnedGroupLocked(_ signal: Int32) {
+        guard !rootReaped else { return }
+        _ = kill(-processIdentifier, signal)
+    }
+
+    private func rootIsRunningLocked() -> Bool {
+        if rootExited { return false }
+        var information = siginfo_t()
+        let result = waitid(P_PID, id_t(processIdentifier), &information, WEXITED | WNOHANG | WNOWAIT)
+        if result == 0 {
+            guard information.si_pid == processIdentifier else { return true }
+            rootExited = true
+            if information.si_code == CLD_EXITED { savedExitCode = information.si_status }
+            else { savedExitCode = 128 + information.si_status }
+            return false
+        }
+        if errno == ECHILD {
+            rootExited = true
+            rootReaped = true
+            return false
+        }
+        return true
+    }
+
+    private func reapRootIfCompleteLocked() -> Bool {
+        guard !rootIsRunningLocked(), rootExited, let members = processGroupMembersLocked(), !members.contains(where: { $0 != processIdentifier }) else { return groupReleased }
+        if !rootReaped {
+            var status: Int32 = 0
+            let result = waitpid(processIdentifier, &status, WNOHANG)
+            guard result == processIdentifier || (result == -1 && errno == ECHILD) else { return groupReleased }
+            rootReaped = true
+        }
+        groupReleased = true
+        condition.broadcast()
+        return true
+    }
+
+    private func processGroupMembersLocked() -> [Int32]? {
+        let probe = Process()
+        let output = Pipe()
+        probe.executableURL = URL(fileURLWithPath: "/bin/ps")
+        probe.arguments = ["-axo", "pid=,pgid=,stat="]
+        probe.standardOutput = output
+        probe.standardError = FileHandle.nullDevice
+        guard (try? probe.run()) != nil else { return nil }
+        output.fileHandleForWriting.closeFile()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        probe.waitUntilExit()
+        guard probe.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else { return nil }
+        var result = [Int32]()
+        for line in text.split(whereSeparator: \.isNewline) {
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard fields.count >= 3, let pid = Int32(fields[0]), let processGroup = Int32(fields[1]), processGroup == processIdentifier else { continue }
+            let state = fields[2].first
+            if state != "Z" && state != "X" { result.append(pid) }
+        }
+        return result
+    }
+
+    private static func withCStringArray<T>(_ values: [String], body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws -> T) rethrows -> T {
+        let pointers = values.map { strdup($0) }
+        defer { for pointer in pointers { if let pointer { free(pointer) } } }
+        var terminated = pointers + [nil]
+        return try terminated.withUnsafeMutableBufferPointer { try body($0.baseAddress!) }
+    }
+}
