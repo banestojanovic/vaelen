@@ -291,6 +291,16 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response)), response)
     }
 
+    func testRouteAddRequestWithProjectPathRoundTripsThroughJSON() throws {
+        let projectID = UUID()
+        let intent = RouteIntent(route: Route(hostname: "project.test", target: .staticFiles(documentRoot: "/tmp/project"), tls: .disabled), projectID: projectID, projectPath: "/tmp/project")
+        let request = IPCRequest(method: .routeAdd, params: .route(intent))
+        let decoded = try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(request))
+
+        XCTAssertEqual(decoded.knownMethod, .routeAdd)
+        XCTAssertEqual(try decoded.params?.decode(RouteIntent.self), intent)
+    }
+
     func testProjectLogRequestsAndResponsesRoundTripThroughJSON() throws {
         let sources = IPCRequest(method: .logsProjectSources, params: .logsProjectSources(.init(projectPath: "/tmp/shop")))
         XCTAssertEqual(try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(sources)), sources)

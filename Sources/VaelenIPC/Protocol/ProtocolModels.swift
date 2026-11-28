@@ -258,6 +258,9 @@ public enum RequestParams: Codable, Equatable, Sendable {
             if fields["client"] != nil, let params = try? IPCCodec.decode(HandshakeParams.self, from: IPCCodec.encode(value)) {
                 self = .handshake(params); return
             }
+            if fields["route"] != nil, let params = try? IPCCodec.decode(RouteIntent.self, from: IPCCodec.encode(value)) {
+                self = .route(params); return
+            }
             if fields["routeID"] != nil, fields["projectPath"] != nil, let params = try? IPCCodec.decode(CloudflareTunnelStartRequest.self, from: IPCCodec.encode(value)) { self = .cloudflareTunnelStart(params); return }
             if fields["version"] != nil, fields.count == 1, let params = try? IPCCodec.decode(PHPVersionRequest.self, from: IPCCodec.encode(value)) {
                 self = .phpVersion(params); return
