@@ -1789,7 +1789,8 @@ final class DispatcherTests: XCTestCase {
         let dispatcher = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 1), registry: ProjectRegistry(store: SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))), php: module)
         let paths = CoreEndpointPaths(layout: layout)
         let server = DaemonServer(paths: paths, dispatcher: dispatcher)
-        let serverTask = Task.detached { try server.run() }
+        let serverThread = Thread { _ = try? server.run() }
+        serverThread.start()
         for _ in 0..<200 where !FileManager.default.fileExists(atPath: paths.socketPath) { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: paths.socketPath))
 
@@ -1830,7 +1831,8 @@ final class DispatcherTests: XCTestCase {
         XCTAssertEqual(failed?.phase, .failed)
         _ = try await shutdownTask.value
         try await installer.disconnect(); try await observer.disconnect(); try await duplicate.disconnect(); try await shutdown.disconnect()
-        try await serverTask.value
+        for _ in 0..<100 where !serverThread.isFinished { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(serverThread.isFinished, "daemon server should exit after shutdown")
     }
 
     func testInstalledPHPWithoutSavedStartChoiceStaysStoppedOnLaunch() async throws {

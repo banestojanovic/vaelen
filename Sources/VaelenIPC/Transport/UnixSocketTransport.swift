@@ -5,6 +5,8 @@ public final class UnixSocketTransport: CoreTransport, @unchecked Sendable {
     private let path: String
     private var fileDescriptor: Int32 = -1
     private let lock = NSLock()
+    private let readQueue = DispatchQueue(label: "dev.vaelen.ipc.unix-socket.read")
+    private let writeQueue = DispatchQueue(label: "dev.vaelen.ipc.unix-socket.write")
 
     public init(path: String) {
         self.path = path
@@ -12,7 +14,7 @@ public final class UnixSocketTransport: CoreTransport, @unchecked Sendable {
 
     public func connect() async throws {
         let path = self.path
-        let descriptor = try await Task.detached { () throws -> Int32 in
+        let descriptor = try await BlockingIO.perform(on: writeQueue) { () throws -> Int32 in
             let fd = socket(AF_UNIX, SOCK_STREAM, 0)
             guard fd >= 0 else { throw CoreTransportError.systemCallFailed("socket", errno) }
             var address = try makeUnixAddress(path: path)
@@ -28,14 +30,14 @@ public final class UnixSocketTransport: CoreTransport, @unchecked Sendable {
                 throw CoreTransportError.systemCallFailed("connect", error)
             }
             return fd
-        }.value
+        }
 
         setDescriptor(descriptor)
     }
 
     public func write(_ data: Data) async throws {
         let fd = try descriptor()
-        try await Task.detached {
+        try await BlockingIO.perform(on: writeQueue) {
             try data.withUnsafeBytes { bytes in
                 var offset = 0
                 while offset < data.count {
@@ -47,12 +49,12 @@ public final class UnixSocketTransport: CoreTransport, @unchecked Sendable {
                     offset += result
                 }
             }
-        }.value
+        }
     }
 
     public func read() async throws -> Data {
         let fd = try descriptor()
-        return try await Task.detached {
+        return try await BlockingIO.perform(on: readQueue) {
             var buffer = [UInt8](repeating: 0, count: 64 * 1024)
             while true {
                 let count = Darwin.read(fd, &buffer, buffer.count)
@@ -60,7 +62,7 @@ public final class UnixSocketTransport: CoreTransport, @unchecked Sendable {
                 if count == 0 { throw CoreTransportError.unavailable }
                 if errno != EINTR { throw CoreTransportError.systemCallFailed("read", errno) }
             }
-        }.value
+        }
     }
 
     public func disconnect() async {

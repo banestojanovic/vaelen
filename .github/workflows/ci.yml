@@ -41,14 +41,26 @@ jobs:
       - name: Prepare bundled PHP
         run: ./Scripts/prepare-bundled-php
       - name: Build
-        run: swift build
+        run: swift build --build-tests
+      - name: List tests
+        run: swift test list --skip-build | sort > .build/all-tests.txt
       - name: Test
-        timeout-minutes: 20
-        run: swift test --parallel --xunit-output .build/test-results.xml
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          swift test --skip-build --parallel --xunit-output .build/test-results.xml 2>&1 | tee .build/test-output.log
+      - name: Report unfinished tests
+        if: failure() || cancelled()
+        run: |
+          sed -nE 's/^\[[0-9]+\/[0-9]+\] Testing ([^ ]+).*/\1/p' .build/test-output.log | sort -u > .build/finished-tests.txt
+          echo "Finished: $(wc -l < .build/finished-tests.txt) of $(wc -l < .build/all-tests.txt)"
+          comm -23 .build/all-tests.txt .build/finished-tests.txt
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-results
-          path: .build/test-results*.xml
+          path: |
+            .build/test-results*.xml
+            .build/test-output.log
           if-no-files-found: ignore

@@ -132,9 +132,7 @@ final class CompiledSiteSupervisorTests: XCTestCase {
     func testStartBuildsAndRunsThenNeverDownSwitchAndCompileFailureKeepsOldServing() async throws {
         let fixture = try await makeFixture()
         addTeardownBlock {
-            let semaphore = DispatchSemaphore(value: 0)
-            Task { await fixture.supervisor.stopAll(); semaphore.signal() }
-            semaphore.wait(timeout: .now() + 10)
+            await fixture.supervisor.stopAll()
             try? FileManager.default.removeItem(at: fixture.root)
         }
         let started = await fixture.supervisor.start(projectID: fixture.projectID, name: "fake-app", path: fixture.root.path, kind: .rust, port: fixture.port, rebuildOnSave: false)
@@ -195,9 +193,7 @@ final class CompiledSiteSupervisorTests: XCTestCase {
     func testZeroPortSnapshotDoesNotPoisonFirstLaunchPort() async throws {
         let fixture = try await makeFixture()
         addTeardownBlock {
-            let semaphore = DispatchSemaphore(value: 0)
-            Task { await fixture.supervisor.stopAll(); semaphore.signal() }
-            semaphore.wait(timeout: .now() + 10)
+            await fixture.supervisor.stopAll()
             try? FileManager.default.removeItem(at: fixture.root)
         }
         _ = await fixture.supervisor.start(projectID: fixture.projectID, name: "fake-app", path: fixture.root.path, kind: .rust, port: fixture.port, rebuildOnSave: false)
@@ -221,9 +217,7 @@ final class CompiledSiteSupervisorTests: XCTestCase {
     func testInitialBuildFailureShowsErrorsAndWatcherRebuildsAfterFix() async throws {
         let fixture = try await makeFixture(source: "BROKEN\n")
         addTeardownBlock {
-            let semaphore = DispatchSemaphore(value: 0)
-            Task { await fixture.supervisor.stopAll(); semaphore.signal() }
-            semaphore.wait(timeout: .now() + 10)
+            await fixture.supervisor.stopAll()
             try? FileManager.default.removeItem(at: fixture.root)
         }
         _ = await fixture.supervisor.start(projectID: fixture.projectID, name: "fake-app", path: fixture.root.path, kind: .rust, port: fixture.port, rebuildOnSave: true)
@@ -242,9 +236,7 @@ final class CompiledSiteSupervisorTests: XCTestCase {
     func testReclaimPreviewExcludesRunningSiteAndRemovesStoppedArtifacts() async throws {
         let fixture = try await makeFixture()
         addTeardownBlock {
-            let semaphore = DispatchSemaphore(value: 0)
-            Task { await fixture.supervisor.stopAll(); semaphore.signal() }
-            semaphore.wait(timeout: .now() + 10)
+            await fixture.supervisor.stopAll()
             try? FileManager.default.removeItem(at: fixture.root)
         }
         _ = await fixture.supervisor.start(projectID: fixture.projectID, name: "fake-app", path: fixture.root.path, kind: .rust, port: fixture.port, rebuildOnSave: false)
@@ -352,9 +344,7 @@ final class CompiledSiteSupervisorTests: XCTestCase {
     func testReclaimNeverListsOrRemovesProjectWhenBuildDirIsDot() async throws {
         let fixture = try await makeFixture()
         addTeardownBlock {
-            let semaphore = DispatchSemaphore(value: 0)
-            Task { await fixture.supervisor.stopAll(); semaphore.signal() }
-            semaphore.wait(timeout: .now() + 10)
+            await fixture.supervisor.stopAll()
             try? FileManager.default.removeItem(at: fixture.root)
         }
         try writeBuildDir(fixture.root, ".")
@@ -371,9 +361,7 @@ final class CompiledSiteSupervisorTests: XCTestCase {
     func testLaravelFlavorSiteStartsThroughUpReadiness() async throws {
         let fixture = try await makeFixture()
         addTeardownBlock {
-            let semaphore = DispatchSemaphore(value: 0)
-            Task { await fixture.supervisor.stopAll(); semaphore.signal() }
-            semaphore.wait(timeout: .now() + 10)
+            await fixture.supervisor.stopAll()
             try? FileManager.default.removeItem(at: fixture.root)
         }
         try Data("[package]\nname = \"fake-app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlaravel-rust = \"0.3\"\n".utf8).write(to: fixture.root.appendingPathComponent("Cargo.toml"))
@@ -434,9 +422,7 @@ final class CompiledSiteSupervisorTests: XCTestCase {
             return true
         }
         addTeardownBlock {
-            let semaphore = DispatchSemaphore(value: 0)
-            Task { await supervisor.stopAll(); semaphore.signal() }
-            semaphore.wait(timeout: .now() + 10)
+            await supervisor.stopAll()
         }
         _ = await supervisor.start(projectID: projectID, name: "fake-app", path: root.path, kind: .rust, port: port, rebuildOnSave: false)
         let running = await waitSnapshot(Fixture(root: root, layout: layout, supervisor: supervisor, recorder: recorder, projectID: projectID, port: port), state: .running, timeout: 10)
@@ -491,9 +477,7 @@ final class CompiledSiteSupervisorTests: XCTestCase {
         try process.run()
         addTeardownBlock {
             if process.isRunning { process.terminate() }
-            let semaphore = DispatchSemaphore(value: 0)
-            Task { await fixture.supervisor.stopAll(); semaphore.signal() }
-            semaphore.wait(timeout: .now() + 10)
+            await fixture.supervisor.stopAll()
             try? FileManager.default.removeItem(at: fixture.root)
         }
         _ = await fixture.supervisor.start(projectID: fixture.projectID, name: "fake-app", path: fixture.root.path, kind: .rust, port: fixture.port, rebuildOnSave: false)

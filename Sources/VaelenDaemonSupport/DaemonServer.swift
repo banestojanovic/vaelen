@@ -107,16 +107,17 @@ public final class DaemonServer: @unchecked Sendable {
         do {
             try validatePeer(client)
             var decoder = FrameDecoder(); var handshaken = false
+            let connectionQueue = DispatchQueue(label: "dev.vaelen.daemon.client-io")
             while true {
-                var bytes = [UInt8](repeating: 0, count: 64 * 1024)
-                let count = Darwin.read(client, &bytes, bytes.count)
-                if count == 0 { return }
-                if count < 0 { if errno == EINTR { continue }; throw CoreTransportError.systemCallFailed("read", errno) }
-                for frame in try decoder.append(Data(bytes[0..<count])) {
+                let received = await readOutsideCooperativePool(client, on: connectionQueue)
+                if received.count == 0 { return }
+                if received.count < 0 { if received.error == EINTR { continue }; throw CoreTransportError.systemCallFailed("read", received.error) }
+                for frame in try decoder.append(received.data) {
                     let request = try IPCCodec.decode(IPCRequest.self, from: frame)
                     let result = await dispatcher.dispatch(request, handshaken: handshaken)
                     handshaken = result.handshaken
-                    try writeAll(client, data: FrameEncoder().encode(IPCCodec.encode(result.response)))
+                    let frame = try FrameEncoder().encode(IPCCodec.encode(result.response))
+                    try await BlockingIO.perform(on: connectionQueue) { try writeAll(client, data: frame) }
                     if request.knownMethod == .portsInstall {
                         logger.info("IPC ports.install response frame written; error payload returned: \(result.response.error != nil, privacy: .public)")
                     }
@@ -124,6 +125,15 @@ public final class DaemonServer: @unchecked Sendable {
                 }
             }
         } catch { logger.error("Client connection ended: \(String(describing: error), privacy: .public)") }
+    }
+
+    private static func readOutsideCooperativePool(_ client: Int32, on queue: DispatchQueue) async -> (count: Int, error: Int32, data: Data) {
+        (try? await BlockingIO.perform(on: queue) { () -> (count: Int, error: Int32, data: Data) in
+            var bytes = [UInt8](repeating: 0, count: 64 * 1024)
+            let count = Darwin.read(client, &bytes, bytes.count)
+            let error = errno
+            return (count, error, count > 0 ? Data(bytes[0..<count]) : Data())
+        }) ?? (-1, EIO, Data())
     }
 
     private static func validatePeer(_ client: Int32) throws {
