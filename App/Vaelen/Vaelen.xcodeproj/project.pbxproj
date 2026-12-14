@@ -1,0 +1,316 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A00000000000000000000001 /* VaelenApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000011 /* VaelenApp.swift */; };
+		A00000000000000000000046 /* PHPSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000047 /* PHPSettingsViews.swift */; };
+		A00000000000000000000048 /* ProjectDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000049 /* ProjectDetailViews.swift */; };
+		A00000000000000000000052 /* AppModel+Fixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000053 /* AppModel+Fixture.swift */; };
+		A000000000000000000000A0 /* AppModel+StateRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000A1 /* AppModel+StateRefresh.swift */; };
+		A000000000000000000000A2 /* AppModel+Discovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000A3 /* AppModel+Discovery.swift */; };
+		A000000000000000000000A4 /* AppModel+ServiceDataBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000A5 /* AppModel+ServiceDataBackup.swift */; };
+		A000000000000000000000A6 /* AppModel+Services.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000A7 /* AppModel+Services.swift */; };
+		A000000000000000000000A8 /* AppModel+PHPSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000A9 /* AppModel+PHPSettings.swift */; };
+		A000000000000000000000AA /* AppModel+ProjectActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000AB /* AppModel+ProjectActions.swift */; };
+		A000000000000000000000AC /* AppModel+Sharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000AD /* AppModel+Sharing.swift */; };
+		A000000000000000000000AE /* AppModel+Databases.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000AF /* AppModel+Databases.swift */; };
+		A000000000000000000000B0 /* AppModel+ProjectLinking.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000B1 /* AppModel+ProjectLinking.swift */; };
+		A000000000000000000000B2 /* AppModel+DevProcesses.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000B3 /* AppModel+DevProcesses.swift */; };
+		A000000000000000000000B4 /* AppModel+CompiledSites.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000B5 /* AppModel+CompiledSites.swift */; };
+		A000000000000000000000B6 /* AppModel+Toolchains.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000B7 /* AppModel+Toolchains.swift */; };
+		A000000000000000000000B8 /* AppModel+Lifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000B9 /* AppModel+Lifecycle.swift */; };
+		A000000000000000000000BA /* AppModel+Operations.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000BB /* AppModel+Operations.swift */; };
+		A000000000000000000000BC /* SettingsGeneralViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000BD /* SettingsGeneralViews.swift */; };
+		A000000000000000000000BE /* AppearanceSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A000000000000000000000BF /* AppearanceSettingsView.swift */; };
+		A00000000000000000000002 /* VaelenIPC in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000021 /* VaelenIPC */; };
+		A00000000000000000000003 /* vaelen-mark-currentcolor.svg in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000013 /* vaelen-mark-currentcolor.svg */; };
+		A00000000000000000000004 /* vaelen-mark-dark.svg in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000014 /* vaelen-mark-dark.svg */; };
+		A00000000000000000000005 /* vaelen-mark-white.svg in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000015 /* vaelen-mark-white.svg */; };
+		A00000000000000000000006 /* vaelen-mark-gradient.svg in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000016 /* vaelen-mark-gradient.svg */; };
+		A00000000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000017 /* Assets.xcassets */; };
+		A00000000000000000000044 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000045 /* AppIcon.icon */; };
+		A00000000000000000000008 /* CoreProcessManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000018 /* CoreProcessManager.swift */; };
+		A00000000000000000000009 /* vaelen-mark-blue.svg in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000019 /* vaelen-mark-blue.svg */; };
+		A00000000000000000000024 /* PopoverViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000025 /* PopoverViews.swift */; };
+		A00000000000000000000026 /* ProjectsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000027 /* ProjectsViews.swift */; };
+		A00000000000000000000028 /* ServicesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000029 /* ServicesViews.swift */; };
+		A0000000000000000000002A /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000002B /* AppModel.swift */; };
+		B00000000000000000000001 /* SettingsNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000002 /* SettingsNavigation.swift */; };
+		C00000000000000000000001 /* SettingsContentPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000002 /* SettingsContentPages.swift */; };
+		B00000000000000000000005 /* ServiceSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000006 /* ServiceSettingsView.swift */; };
+		B00000000000000000000007 /* ManagedLogsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000008 /* ManagedLogsWindow.swift */; };
+		B00000000000000000000009 /* WorkspaceWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000010 /* WorkspaceWindow.swift */; };
+		B00000000000000000000011 /* MailWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000012 /* MailWorkspaceView.swift */; };
+		B00000000000000000000013 /* DatabaseWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000014 /* DatabaseWorkspaceView.swift */; };
+		B00000000000000000000015 /* LaravelProjectWizard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000016 /* LaravelProjectWizard.swift */; };
+		B00000000000000000000017 /* StatusPanelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000018 /* StatusPanelController.swift */; };
+		B00000000000000000000019 /* ServicesWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000001A /* ServicesWorkspaceView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A00000000000000000000010 /* Vaelen.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Vaelen.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000011 /* VaelenApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaelenApp.swift; sourceTree = "<group>"; };
+		A00000000000000000000047 /* PHPSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PHPSettingsViews.swift; sourceTree = "<group>"; };
+		A00000000000000000000049 /* ProjectDetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDetailViews.swift; sourceTree = "<group>"; };
+		A00000000000000000000053 /* AppModel+Fixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+Fixture.swift"; sourceTree = "<group>"; };
+		A000000000000000000000A1 /* AppModel+StateRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+StateRefresh.swift"; sourceTree = "<group>"; };
+		A000000000000000000000A3 /* AppModel+Discovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+Discovery.swift"; sourceTree = "<group>"; };
+		A000000000000000000000A5 /* AppModel+ServiceDataBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+ServiceDataBackup.swift"; sourceTree = "<group>"; };
+		A000000000000000000000A7 /* AppModel+Services.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+Services.swift"; sourceTree = "<group>"; };
+		A000000000000000000000A9 /* AppModel+PHPSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+PHPSettings.swift"; sourceTree = "<group>"; };
+		A000000000000000000000AB /* AppModel+ProjectActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+ProjectActions.swift"; sourceTree = "<group>"; };
+		A000000000000000000000AD /* AppModel+Sharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+Sharing.swift"; sourceTree = "<group>"; };
+		A000000000000000000000AF /* AppModel+Databases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+Databases.swift"; sourceTree = "<group>"; };
+		A000000000000000000000B1 /* AppModel+ProjectLinking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+ProjectLinking.swift"; sourceTree = "<group>"; };
+		A000000000000000000000B3 /* AppModel+DevProcesses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+DevProcesses.swift"; sourceTree = "<group>"; };
+		A000000000000000000000B5 /* AppModel+CompiledSites.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+CompiledSites.swift"; sourceTree = "<group>"; };
+		A000000000000000000000B7 /* AppModel+Toolchains.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+Toolchains.swift"; sourceTree = "<group>"; };
+		A000000000000000000000B9 /* AppModel+Lifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+Lifecycle.swift"; sourceTree = "<group>"; };
+		A000000000000000000000BB /* AppModel+Operations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+Operations.swift"; sourceTree = "<group>"; };
+		A000000000000000000000BD /* SettingsGeneralViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsGeneralViews.swift"; sourceTree = "<group>"; };
+		A000000000000000000000BF /* AppearanceSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppearanceSettingsView.swift"; sourceTree = "<group>"; };
+		A00000000000000000000013 /* vaelen-mark-currentcolor.svg */ = {isa = PBXFileReference; lastKnownFileType = image.svg; path = vaelen-mark-currentcolor.svg; sourceTree = "<group>"; };
+		A00000000000000000000014 /* vaelen-mark-dark.svg */ = {isa = PBXFileReference; lastKnownFileType = image.svg; path = vaelen-mark-dark.svg; sourceTree = "<group>"; };
+		A00000000000000000000015 /* vaelen-mark-white.svg */ = {isa = PBXFileReference; lastKnownFileType = image.svg; path = vaelen-mark-white.svg; sourceTree = "<group>"; };
+		A00000000000000000000016 /* vaelen-mark-gradient.svg */ = {isa = PBXFileReference; lastKnownFileType = image.svg; path = vaelen-mark-gradient.svg; sourceTree = "<group>"; };
+		A00000000000000000000017 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Resources/Assets.xcassets; sourceTree = "<group>"; };
+		A00000000000000000000045 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Resources/Assets.xcassets/AppIcon.icon; sourceTree = "<group>"; };
+		A00000000000000000000018 /* CoreProcessManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreProcessManager.swift; sourceTree = "<group>"; };
+		A00000000000000000000019 /* vaelen-mark-blue.svg */ = {isa = PBXFileReference; lastKnownFileType = image.svg; path = vaelen-mark-blue.svg; sourceTree = "<group>"; };
+		A00000000000000000000025 /* PopoverViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopoverViews.swift; sourceTree = "<group>"; };
+		A00000000000000000000027 /* ProjectsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectsViews.swift; sourceTree = "<group>"; };
+		A00000000000000000000029 /* ServicesViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServicesViews.swift; sourceTree = "<group>"; };
+		A0000000000000000000002B /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		B00000000000000000000002 /* SettingsNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsNavigation.swift; sourceTree = "<group>"; };
+		C00000000000000000000002 /* SettingsContentPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsContentPages.swift; sourceTree = "<group>"; };
+		B00000000000000000000006 /* ServiceSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceSettingsView.swift; sourceTree = "<group>"; };
+		B00000000000000000000008 /* ManagedLogsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedLogsWindow.swift; sourceTree = "<group>"; };
+		B00000000000000000000010 /* WorkspaceWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceWindow.swift; sourceTree = "<group>"; };
+		B00000000000000000000012 /* MailWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailWorkspaceView.swift; sourceTree = "<group>"; };
+		B00000000000000000000014 /* DatabaseWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseWorkspaceView.swift; sourceTree = "<group>"; };
+		B00000000000000000000016 /* LaravelProjectWizard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaravelProjectWizard.swift; sourceTree = "<group>"; };
+		B00000000000000000000018 /* StatusPanelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusPanelController.swift; sourceTree = "<group>"; };
+		B0000000000000000000001A /* ServicesWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServicesWorkspaceView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A00000000000000000000031 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A00000000000000000000002 /* VaelenIPC in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A00000000000000000000040 = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000041 /* Vaelen */,
+				A00000000000000000000042 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A00000000000000000000041 /* Vaelen */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000011 /* VaelenApp.swift */,
+				A00000000000000000000047 /* PHPSettingsViews.swift */,
+				A00000000000000000000049 /* ProjectDetailViews.swift */,
+				A00000000000000000000053 /* AppModel+Fixture.swift */,
+				A000000000000000000000A1 /* AppModel+StateRefresh.swift */,
+				A000000000000000000000A3 /* AppModel+Discovery.swift */,
+				A000000000000000000000A5 /* AppModel+ServiceDataBackup.swift */,
+				A000000000000000000000A7 /* AppModel+Services.swift */,
+				A000000000000000000000A9 /* AppModel+PHPSettings.swift */,
+				A000000000000000000000AB /* AppModel+ProjectActions.swift */,
+				A000000000000000000000AD /* AppModel+Sharing.swift */,
+				A000000000000000000000AF /* AppModel+Databases.swift */,
+				A000000000000000000000B1 /* AppModel+ProjectLinking.swift */,
+				A000000000000000000000B3 /* AppModel+DevProcesses.swift */,
+				A000000000000000000000B5 /* AppModel+CompiledSites.swift */,
+				A000000000000000000000B7 /* AppModel+Toolchains.swift */,
+				A000000000000000000000B9 /* AppModel+Lifecycle.swift */,
+				A000000000000000000000BB /* AppModel+Operations.swift */,
+				A000000000000000000000BD /* SettingsGeneralViews.swift */,
+				A000000000000000000000BF /* AppearanceSettingsView.swift */,
+				A00000000000000000000025 /* PopoverViews.swift */,
+				A00000000000000000000027 /* ProjectsViews.swift */,
+				A00000000000000000000029 /* ServicesViews.swift */,
+				A0000000000000000000002B /* AppModel.swift */,
+				B00000000000000000000002 /* SettingsNavigation.swift */,
+				C00000000000000000000002 /* SettingsContentPages.swift */,
+				B00000000000000000000006 /* ServiceSettingsView.swift */,
+				B00000000000000000000008 /* ManagedLogsWindow.swift */,
+				B00000000000000000000010 /* WorkspaceWindow.swift */,
+				B00000000000000000000012 /* MailWorkspaceView.swift */,
+				B00000000000000000000014 /* DatabaseWorkspaceView.swift */,
+				B00000000000000000000016 /* LaravelProjectWizard.swift */,
+				B00000000000000000000018 /* StatusPanelController.swift */,
+				B0000000000000000000001A /* ServicesWorkspaceView.swift */,
+				A00000000000000000000018 /* CoreProcessManager.swift */,
+				A00000000000000000000043 /* Brand */,
+				A00000000000000000000017 /* Assets.xcassets */,
+				A00000000000000000000045 /* AppIcon.icon */,
+			);
+			path = Vaelen;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000043 /* Brand */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000013 /* vaelen-mark-currentcolor.svg */,
+				A00000000000000000000014 /* vaelen-mark-dark.svg */,
+				A00000000000000000000015 /* vaelen-mark-white.svg */,
+				A00000000000000000000016 /* vaelen-mark-gradient.svg */,
+				A00000000000000000000019 /* vaelen-mark-blue.svg */,
+			);
+			name = Brand;
+			path = Resources/Brand;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000042 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000010 /* Vaelen.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A00000000000000000000050 /* Vaelen */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000070 /* Build configuration list for PBXNativeTarget "Vaelen" */;
+			buildPhases = (
+				A00000000000000000000030 /* Sources */,
+				A00000000000000000000031 /* Frameworks */,
+				A00000000000000000000032 /* Resources */,
+				A00000000000000000000033 /* Embed Vaelen Core */,
+				A00000000000000000000034 /* Embed Privileged Daemon */,
+				A00000000000000000000035 /* Embed DNS Responder */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Vaelen;
+			packageProductDependencies = (
+				A00000000000000000000021 /* VaelenIPC */,
+			);
+			productName = Vaelen;
+			productReference = A00000000000000000000010 /* Vaelen.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A00000000000000000000060 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					A00000000000000000000050 = { CreatedOnToolsVersion = 16.0; };
+				};
+			};
+			buildConfigurationList = A00000000000000000000071 /* Build configuration list for PBXProject "Vaelen" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = ( en, Base, );
+			mainGroup = A00000000000000000000040;
+			packageReferences = (
+				A00000000000000000000080 /* XCLocalSwiftPackageReference "Vaelen" */,
+			);
+			productRefGroup = A00000000000000000000042 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = ( A00000000000000000000050 /* Vaelen */ );
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A00000000000000000000032 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (
+			A00000000000000000000003 /* vaelen-mark-currentcolor.svg in Resources */,
+			A00000000000000000000004 /* vaelen-mark-dark.svg in Resources */,
+			A00000000000000000000005 /* vaelen-mark-white.svg in Resources */,
+			A00000000000000000000006 /* vaelen-mark-gradient.svg in Resources */,
+			A00000000000000000000009 /* vaelen-mark-blue.svg in Resources */,
+			A00000000000000000000007 /* Assets.xcassets in Resources */,
+			A00000000000000000000044 /* AppIcon.icon in Resources */,
+		); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000033 /* Embed Vaelen Core */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ();
+			name = "Embed Vaelen Core";
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/vaelend",);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${SRCROOT}/../../Scripts/embed-vaelend.sh\"";
+		};
+		A00000000000000000000034 /* Embed Privileged Daemon */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ();
+			name = "Embed Privileged Daemon";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/MacOS/vaelen-privileged-helper",
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchDaemons/dev.vaelen.privileged-helper.plist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${SRCROOT}/../../Scripts/embed-vaelen-privileged-helper.sh\"";
+		};
+		A00000000000000000000035 /* Embed DNS Responder */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ();
+			name = "Embed DNS Responder";
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/vaelendns",);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${SRCROOT}/../../Scripts/embed-vaelendns.sh\"";
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A00000000000000000000030 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( A00000000000000000000001 /* VaelenApp.swift in Sources */, A00000000000000000000046 /* PHPSettingsViews.swift in Sources */, A00000000000000000000048 /* ProjectDetailViews.swift in Sources */, A00000000000000000000052 /* AppModel+Fixture.swift in Sources */, A00000000000000000000008 /* CoreProcessManager.swift in Sources */, A00000000000000000000024 /* PopoverViews.swift in Sources */, A00000000000000000000026 /* ProjectsViews.swift in Sources */, A00000000000000000000028 /* ServicesViews.swift in Sources */, A0000000000000000000002A /* AppModel.swift in Sources */, B00000000000000000000001 /* SettingsNavigation.swift in Sources */, C00000000000000000000001 /* SettingsContentPages.swift in Sources */, B00000000000000000000005 /* ServiceSettingsView.swift in Sources */, B00000000000000000000007 /* ManagedLogsWindow.swift in Sources */, B00000000000000000000009 /* WorkspaceWindow.swift in Sources */, B00000000000000000000011 /* MailWorkspaceView.swift in Sources */, B00000000000000000000013 /* DatabaseWorkspaceView.swift in Sources */, B00000000000000000000015 /* LaravelProjectWizard.swift in Sources */, B00000000000000000000017 /* StatusPanelController.swift in Sources */, B00000000000000000000019 /* ServicesWorkspaceView.swift in Sources */, A000000000000000000000A0 /* AppModel+StateRefresh.swift in Sources */, A000000000000000000000A2 /* AppModel+Discovery.swift in Sources */, A000000000000000000000A4 /* AppModel+ServiceDataBackup.swift in Sources */, A000000000000000000000A6 /* AppModel+Services.swift in Sources */, A000000000000000000000A8 /* AppModel+PHPSettings.swift in Sources */, A000000000000000000000AA /* AppModel+ProjectActions.swift in Sources */, A000000000000000000000AC /* AppModel+Sharing.swift in Sources */, A000000000000000000000AE /* AppModel+Databases.swift in Sources */, A000000000000000000000B0 /* AppModel+ProjectLinking.swift in Sources */, A000000000000000000000B2 /* AppModel+DevProcesses.swift in Sources */, A000000000000000000000B4 /* AppModel+CompiledSites.swift in Sources */, A000000000000000000000B6 /* AppModel+Toolchains.swift in Sources */, A000000000000000000000B8 /* AppModel+Lifecycle.swift in Sources */, A000000000000000000000BA /* AppModel+Operations.swift in Sources */, A000000000000000000000BC /* SettingsGeneralViews.swift in Sources */, A000000000000000000000BE /* AppearanceSettingsView.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A00000000000000000000090 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 6.0; }; name = Debug; };
+		A00000000000000000000091 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 6.0; }; name = Release; };
+                A00000000000000000000092 /* App Debug */ = {isa = XCBuildConfiguration; buildSettings = { ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = ""; ENABLE_USER_SCRIPT_SANDBOXING = NO; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_LSUIElement = NO; MACOSX_DEPLOYMENT_TARGET = 14.0; PRODUCT_BUNDLE_IDENTIFIER = dev.vaelen.app; PRODUCT_NAME = Vaelen; SWIFT_ACTIVE_COMPILATION_CONDITIONS = VAELEN_SETTINGS_FIXTURES; SWIFT_VERSION = 6.0; }; name = Debug; };
+                A00000000000000000000093 /* App Release */ = {isa = XCBuildConfiguration; buildSettings = { ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = ""; ENABLE_USER_SCRIPT_SANDBOXING = NO; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_LSUIElement = NO; MACOSX_DEPLOYMENT_TARGET = 14.0; PRODUCT_BUNDLE_IDENTIFIER = dev.vaelen.app; PRODUCT_NAME = Vaelen; SWIFT_VERSION = 6.0; }; name = Release; };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A00000000000000000000070 /* Build configuration list for PBXNativeTarget "Vaelen" */ = {isa = XCConfigurationList; buildConfigurations = ( A00000000000000000000092 /* App Debug */, A00000000000000000000093 /* App Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A00000000000000000000071 /* Build configuration list for PBXProject "Vaelen" */ = {isa = XCConfigurationList; buildConfigurations = ( A00000000000000000000090 /* Debug */, A00000000000000000000091 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A00000000000000000000080 /* XCLocalSwiftPackageReference "Vaelen" */ = {isa = XCLocalSwiftPackageReference; relativePath = ../..; };
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A00000000000000000000021 /* VaelenIPC */ = {isa = XCSwiftPackageProductDependency; package = A00000000000000000000080 /* XCLocalSwiftPackageReference "Vaelen" */; productName = VaelenIPC; };
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = A00000000000000000000060 /* Project object */;
+}

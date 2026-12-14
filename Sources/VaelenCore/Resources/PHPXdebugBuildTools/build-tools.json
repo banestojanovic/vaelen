@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "staticPhpCli": {
+    "version": "3.0.0-alpha1",
+    "file": "spc.tar.gz",
+    "archiveSha256": "3f7d399d99cd2f26b79896e198b3e3345f2813a69a454dc5bd353d47d4535727",
+    "source": "https://dl.static-php.dev/v3/spc-bin/nightly/spc-macos-aarch64",
+    "sha256": "be92881deea0cd90d7beaae0e429bb4fbb58ca868e61bb5a36b85f4458a4010b"
+  },
+  "pkgconf": {
+    "version": "2.5.1",
+    "file": "pkgconf.tar.gz",
+    "archiveSha256": "ad5515cfad6290b37c94b879cfc17ecadef75ee7c9c53ee316d2e37686309aee",
+    "source": "https://distfiles.ariadne.space/pkgconf/pkgconf-2.5.1.tar.xz",
+    "sha256": "d811015c02dc7f35a70a841e3849772672ee62b28f8ed3518a7d9317c324f3a9"
+  }
+}

@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and test
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Select Swift 6.4
+        run: |
+          for app in $(ls -d /Applications/Xcode*.app | sort -V -r); do
+            version=$("$app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift" --version 2>/dev/null | sed -n 's/.*Swift version \([0-9.]*\).*/\1/p' | head -1)
+            echo "$app: Swift ${version:-unknown}"
+            if [ -n "$version" ] && [ "$(printf '%s\n' 6.4 "$version" | sort -V | head -1)" = 6.4 ]; then
+              sudo xcode-select -s "$app"
+              exit 0
+            fi
+          done
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V -r | head -1)"
+          curl -fsSLO https://download.swift.org/swiftly/darwin/swiftly.pkg
+          installer -pkg swiftly.pkg -target CurrentUserHomeDirectory
+          "$HOME/.swiftly/bin/swiftly" init --assume-yes --skip-install --quiet-shell-followup
+          . "$HOME/.swiftly/env.sh"
+          swiftly install 6.4 --use --assume-yes
+          echo "$HOME/.swiftly/bin" >> "$GITHUB_PATH"
+      - name: Show toolchain
+        run: swift --version
+      - name: Prepare bundled PHP
+        run: ./Scripts/prepare-bundled-php
+      - name: Build
+        run: swift build
+      - name: Test
+        timeout-minutes: 20
+        run: swift test --parallel --xunit-output .build/test-results.xml
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: .build/test-results*.xml
+          if-no-files-found: ignore
