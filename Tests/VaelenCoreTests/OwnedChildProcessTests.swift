@@ -126,6 +126,24 @@ while True: time.sleep(1)
         XCTAssertEqual(try String(contentsOf: outputURL, encoding: .utf8), "stdoutstderr")
     }
 
+    func testOwnedProjectProcessInheritsOnlyStandardDescriptors() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("owned-process-fds-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let leaked = Pipe()
+        defer { try? leaked.fileHandleForReading.close(); try? leaked.fileHandleForWriting.close() }
+        let outputURL = root.appendingPathComponent("fds.log")
+        XCTAssertTrue(FileManager.default.createFile(atPath: outputURL.path, contents: nil))
+        let output = try FileHandle(forWritingTo: outputURL)
+        let probe = "for fd in 0 1 2 \(leaked.fileHandleForReading.fileDescriptor) \(leaked.fileHandleForWriting.fileDescriptor); do if { true <&$fd; } 2>/dev/null || { true >&$fd; } 2>/dev/null; then printf 'open:%s\\n' $fd; fi; done"
+        let child = try OwnedProjectProcess.launch(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", probe], workingDirectory: root, environment: ProcessInfo.processInfo.environment, label: "descriptor inheritance fixture", output: output)
+
+        XCTAssertEqual(child.waitUntilExit(), 0)
+        try output.close()
+        let open = try String(contentsOf: outputURL, encoding: .utf8).split(separator: "\n").map(String.init)
+        XCTAssertEqual(open, ["open:0", "open:1", "open:2"])
+    }
+
     func testXdebugShutdownEscalatesToSignalOwnedDescendants() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("xdebug-shutdown-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

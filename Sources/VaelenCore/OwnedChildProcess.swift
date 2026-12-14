@@ -213,8 +213,9 @@ public final class OwnedProjectProcess: @unchecked Sendable {
         let setupResults = [
             posix_spawn_file_actions_adddup2(&actions, outputDescriptor, STDOUT_FILENO),
             posix_spawn_file_actions_adddup2(&actions, outputDescriptor, STDERR_FILENO),
+            posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0),
             posix_spawn_file_actions_addchdir_np(&actions, workingDirectory.path),
-            posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)),
+            posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)),
             posix_spawnattr_setpgroup(&attributes, 0)
         ]
         guard let setupFailure = setupResults.first(where: { $0 != 0 }) else {
