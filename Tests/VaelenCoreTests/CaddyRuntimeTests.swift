@@ -3,13 +3,6 @@ import Darwin
 @testable import VaelenCore
 
 final class CaddyRuntimeTests: XCTestCase {
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires a real Caddy package and process; skipped on CI")
-        }
-    }
-
     func testStopRefusesLiveOwnedHandleWhenStoredIdentityDoesNotMatch() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-caddy-mismatch-\(UUID().uuidString)")
         defer { CaddyTestSupport.removeIfPresent(root) }
@@ -311,6 +304,49 @@ final class CaddyRuntimeTests: XCTestCase {
             lock.lock(); let connection = peer; lock.unlock()
             if connection >= 0 { shutdown(connection, SHUT_RDWR) }
         }
+    }
+
+    func testPortAvailabilityIgnoresTimeWaitButRejectsActiveListener() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-caddy-port-\(UUID().uuidString)")
+        defer { CaddyTestSupport.removeIfPresent(root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        let supervisor = CaddyProcessSupervisor(layout: layout)
+
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(listener, 0)
+        defer { close(listener) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        XCTAssertEqual(bound, 0)
+        XCTAssertEqual(Darwin.listen(listener, 4), 0)
+        var boundAddress = sockaddr_in()
+        var boundLength = socklen_t(MemoryLayout<sockaddr_in>.size)
+        withUnsafeMutablePointer(to: &boundAddress) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { _ = getsockname(listener, $0, &boundLength) } }
+        let port = Int(UInt16(bigEndian: boundAddress.sin_port))
+
+        let activeAvailability = await supervisor.portAvailability(port)
+        XCTAssertFalse(activeAvailability.available, "an actively listening socket must still block startup")
+
+        let client = socket(AF_INET, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(client, 0)
+        defer { close(client) }
+        var clientAddress = address
+        clientAddress.sin_port = in_port_t(UInt16(port).bigEndian)
+        let connected = withUnsafePointer(to: &clientAddress) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(client, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        XCTAssertEqual(connected, 0)
+        let accepted = accept(listener, nil, nil)
+        XCTAssertGreaterThanOrEqual(accepted, 0)
+        close(accepted)
+        close(listener)
+
+        let timeWaitAvailability = await supervisor.portAvailability(port)
+        XCTAssertTrue(timeWaitAvailability.available, "a TIME_WAIT socket from the previous Caddy must not block startup")
     }
 
     private func resolveCaddyPackage() throws -> CaddyPackage {

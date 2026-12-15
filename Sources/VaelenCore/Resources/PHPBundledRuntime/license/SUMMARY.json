@@ -2,251 +2,259 @@
     "artifacts": {
         "attr": {
             "license": "LGPL-2.1-or-later",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "brotli": {
             "license": "MIT",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "bzip2": {
             "license": "bzip2-1.0.6",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "curl": {
             "license": "curl",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ext-apcu": {
             "license": "PHP-3.01",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ext-event": {
             "license": "PHP-3.01",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ext-igbinary": {
             "license": "BSD-3-Clause",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ext-imagick": {
             "license": "PHP-3.01",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ext-imap": {
             "license": "PHP-3.01",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ext-msgpack": {
             "license": "BSD-3-Clause",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ext-opentelemetry": {
             "license": "Apache-2.0",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ext-protobuf": {
             "license": "BSD-3-Clause",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ext-redis": {
             "license": "PHP-3.01",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ext-swoole": {
             "license": "Apache-2.0",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ext-zip": {
             "license": "PHP-3.01",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "freetype": {
             "license": "FTL",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "gettext": {
             "license": "LGPL-2.1-or-later",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "gmp": {
             "license": "Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "icu": {
             "license": "ICU",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "idn2": {
             "license": "LGPL-3.0-or-later",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "imagemagick": {
             "license": "Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "imap": {
             "license": "Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "jbig": {
             "license": "GPL-2.0-or-later",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "krb5": {
             "license": "BSD-3-Clause",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
+        },
+        "lcms2": {
+            "license": "MIT",
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ldap": {
             "license": "Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "lerc": {
             "license": "Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libacl": {
             "license": "LGPL-2.1-or-later",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libaom": {
             "license": "Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libavif": {
             "license": "BSD-2-Clause",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libcares": {
             "license": "Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libde265": {
             "license": "Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libedit": {
             "license": "BSD-3-Clause",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libevent": {
             "license": "BSD-3-Clause",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libheif": {
             "license": "Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libiconv": {
             "license": "LGPL-2.0-or-later",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libjpeg": {
             "license": "IJG",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libjxl": {
             "license": "BSD-3-Clause",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "liblz4": {
             "license": "BSD-2-Clause",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libpng": {
             "license": "PNG",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libsodium": {
             "license": "Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libssh2": {
             "license": "BSD-3-Clause",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libtiff": {
             "license": "libtiff",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libunistring": {
             "license": "LGPL-3.0-or-later",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "liburing": {
             "license": "LGPL-2.1-or-later",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libwebp": {
             "license": "BSD-3-Clause",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libxml2": {
             "license": "MIT",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libxslt": {
             "license": "MIT",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "libzip": {
             "license": "BSD-3-Clause",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
+        },
+        "llvm-compiler-rt": {
+            "license": "Apache-2.0-with-LLVM-exception",
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ncurses": {
             "license": "Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "nghttp2": {
             "license": "Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "nghttp3": {
             "license": "MIT",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "ngtcp2": {
             "license": "MIT",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "onig": {
             "license": "Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "openssl": {
             "license": "OpenSSL",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "php-src": {
             "license": "PHP-3.01",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "postgresql": {
             "license": "PostgreSQL",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "qdbm": {
             "license": "GPL-2.0-only OR LGPL-2.1-only",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "sqlite": {
             "license": "Unlicense",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "unixodbc": {
             "license": "LGPL-2.1-only",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "xz": {
             "license": "0BSD",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "zlib": {
             "license": "Zlib-Custom",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         },
         "zstd": {
             "license": "BSD-3-Clause",
-            "dumped-at": "2026-08-10 04:30:38"
+            "dumped-at": "2026-11-22 09:47:32"
         }
     },
     "summary": {
@@ -257,6 +265,9 @@
             "Apache-2.0": [
                 "ext-opentelemetry",
                 "ext-swoole"
+            ],
+            "Apache-2.0-with-LLVM-exception": [
+                "llvm-compiler-rt"
             ],
             "BSD-2-Clause": [
                 "libavif",
@@ -323,6 +334,7 @@
             ],
             "MIT": [
                 "brotli",
+                "lcms2",
                 "libxml2",
                 "libxslt",
                 "nghttp3",
@@ -362,8 +374,8 @@
                 "libtiff"
             ]
         },
-        "total-artifacts": 62,
-        "total-license-types": 24,
-        "last-updated": "2026-08-10 04:30:38"
+        "total-artifacts": 64,
+        "total-license-types": 25,
+        "last-updated": "2026-11-22 09:47:32"
     }
 }

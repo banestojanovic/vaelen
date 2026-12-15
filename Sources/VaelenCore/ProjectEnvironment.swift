@@ -323,8 +323,9 @@ public struct ProjectObservedPHP: Codable, Equatable, Sendable {
     public let fpmPID: Int32?
     public let fpmSocket: String?
     public let fpmHealth: String
+    public let missingExtensions: [String]
 
-    public init(installedVersions: [String], invalidVersions: [String] = [], runningVersions: [String], resolvedVersion: String?, resolvedState: String, defaultVersion: String?, overrideVersion: String? = nil, resolutionState: PHPResolutionState? = nil, fpmPID: Int32? = nil, fpmSocket: String? = nil, fpmHealth: String? = nil) {
+    public init(installedVersions: [String], invalidVersions: [String] = [], runningVersions: [String], resolvedVersion: String?, resolvedState: String, defaultVersion: String?, overrideVersion: String? = nil, resolutionState: PHPResolutionState? = nil, fpmPID: Int32? = nil, fpmSocket: String? = nil, fpmHealth: String? = nil, missingExtensions: [String] = []) {
         self.overrideVersion = overrideVersion
         self.installedVersions = installedVersions
         self.invalidVersions = invalidVersions
@@ -336,6 +337,7 @@ public struct ProjectObservedPHP: Codable, Equatable, Sendable {
         self.fpmPID = fpmPID
         self.fpmSocket = fpmSocket
         self.fpmHealth = fpmHealth ?? (resolvedState == PHPFPMState.running.rawValue ? "healthy" : resolvedState)
+        self.missingExtensions = missingExtensions
     }
 }
 
@@ -503,7 +505,7 @@ public struct ProjectEnvironmentInspector: Sendable {
         self.frameworkDetector = frameworkDetector
     }
 
-    public func inspect(project: Project, routes: [RouteIntent], phpPackages: [PHPPackage], phpStatuses: [PHPStatus], phpDefault: String?, phpOverride: String? = nil, mysql: MySQLStatus?, mailpit: MailpitStatus?, router: RouterStatus, dns: DNSStatus, tls: TLSStatus, standardPorts: StandardPortsStatus, invalidPHPVersions: [String] = [], registeredProjects: [Project] = [], runtimeRoutes: [Route]? = nil, pendingTransitions: [RouteTargetTransition] = []) -> ProjectEnvironmentReport {
+    public func inspect(project: Project, routes: [RouteIntent], phpPackages: [PHPPackage], phpStatuses: [PHPStatus], phpDefault: String?, phpOverride: String? = nil, mysql: MySQLStatus?, mailpit: MailpitStatus?, router: RouterStatus, dns: DNSStatus, tls: TLSStatus, standardPorts: StandardPortsStatus, invalidPHPVersions: [String] = [], registeredProjects: [Project] = [], runtimeRoutes: [Route]? = nil, pendingTransitions: [RouteTargetTransition] = [], phpMissingExtensions: [String: [String]] = [:]) -> ProjectEnvironmentReport {
         let root = URL(fileURLWithPath: project.rootPath.string, isDirectory: true)
         let framework = frameworkDetector.inspect(root: root)
         let desiredResult = readDesiredState(root: root)
@@ -517,7 +519,7 @@ public struct ProjectEnvironmentInspector: Sendable {
         let env = readDotenv(root: root)
         let cache = inspectConfigCache(root: root, envPath: root.appendingPathComponent(".env"))
         let route = routeObservation(project: project, framework: framework, expectedDocumentRoot: expectedRoot, routes: routes, router: router, registeredProjects: registeredProjects, runtimeRoutes: runtimeRoutes)
-        let observedPHP = observePHP(phpPackages: phpPackages, phpStatuses: phpStatuses, phpDefault: phpDefault, phpOverride: phpOverride, invalidPHPVersions: invalidPHPVersions)
+        let observedPHP = observePHP(phpPackages: phpPackages, phpStatuses: phpStatuses, phpDefault: phpDefault, phpOverride: phpOverride, invalidPHPVersions: invalidPHPVersions, missingExtensionsByVersion: phpMissingExtensions)
         let selection = phpOverride ?? phpDefault
         let resolved = observedPHP.resolvedVersion
         let resolvedStatus = resolved.flatMap { version in phpStatuses.first(where: { $0.version == version }) }
@@ -536,12 +538,18 @@ public struct ProjectEnvironmentInspector: Sendable {
         let derived = ProjectDerivedEnvironment(framework: framework, phpResolution: phpResolution(desired: selection, resolved: resolved), dbEndpoint: dbEndpoint, mailEndpoint: mailEndpoint, mailAuthentication: mailAuthentication, routeDocumentRootMatches: route.documentRoot == nil ? nil : routeRootMatch, routeTargetMatchesPHP: routeTargetMatchesPHP, configCache: cache)
         let observed = ProjectObservedEnvironment(php: observedPHP, mysql: mysql, mailpit: mailpit, route: route, dns: dns, tls: tls, standardPorts: standardPorts)
         let secrets = ProjectSecretEnvironment(databasePassword: env.databasePassword, mailPassword: env.mailPassword, notes: ["Secret values are never returned by inspection."])
-        let reportDiagnostics = diagnostics(project: project, desired: desiredResult.state, desiredError: desiredResult.error, framework: framework, env: env, cache: cache, route: route, resolvedPHP: resolved, invalidPHPVersions: invalidPHPVersions, mysql: mysql, mailpit: mailpit, dns: dns, tls: tls, standardPorts: standardPorts, routeRootMatch: derived.routeDocumentRootMatches, dbEndpoint: dbEndpoint, mailEndpoint: mailEndpoint, mailAuthentication: mailAuthentication)
+        var reportDiagnostics = diagnostics(project: project, desired: desiredResult.state, desiredError: desiredResult.error, framework: framework, env: env, cache: cache, route: route, resolvedPHP: resolved, invalidPHPVersions: invalidPHPVersions, mysql: mysql, mailpit: mailpit, dns: dns, tls: tls, standardPorts: standardPorts, routeRootMatch: derived.routeDocumentRootMatches, dbEndpoint: dbEndpoint, mailEndpoint: mailEndpoint, mailAuthentication: mailAuthentication)
+        if observedPHP.installedVersions.isEmpty, resolved == nil, route.target?.hasPrefix("fastcgi ") == true {
+            reportDiagnostics.append(.init(code: "PHP_NOT_INSTALLED", severity: .warning, message: "No PHP runtime is installed, so this site cannot run.", suggestion: "Install a PHP version in Settings."))
+        }
+        if !observedPHP.missingExtensions.isEmpty, let resolved {
+            reportDiagnostics.append(.init(code: "PHP_MISSING_EXTENSIONS", severity: .warning, message: "PHP \(resolved) is missing extensions: \(observedPHP.missingExtensions.joined(separator: ", ")). Sites using them (for example SQLite-backed Laravel apps) will fail with driver errors.", suggestion: "Install a complete PHP build in Settings › PHP."))
+        }
         let targets = routeTargetObservations(project: project, expectedDocumentRoot: expectedRoot, desiredPHP: selection, resolvedPHP: resolved, routes: routes, runtimeRoutes: runtimeRoutes, phpStatuses: phpStatuses, router: router, association: RouteAssociationClassifier().classify(project: project, framework: framework, routes: routes, registeredProjects: registeredProjects, expectedDocumentRoot: expectedRoot), pendingTransitions: pendingTransitions)
         return ProjectEnvironmentReport(identity: .init(project: project), desired: desiredResult.state, configured: env.configured, observed: observed, derived: derived, secret: secrets, diagnostics: reportDiagnostics, routeTargets: targets, projectSpec: desiredResult.spec)
     }
 
-    public func observePHP(phpPackages: [PHPPackage], phpStatuses: [PHPStatus], phpDefault: String?, phpOverride: String? = nil, invalidPHPVersions: [String] = []) -> ProjectObservedPHP {
+    public func observePHP(phpPackages: [PHPPackage], phpStatuses: [PHPStatus], phpDefault: String?, phpOverride: String? = nil, invalidPHPVersions: [String] = [], missingExtensionsByVersion: [String: [String]] = [:]) -> ProjectObservedPHP {
         let installed = phpPackages.map(\.version).sorted { (PHPVersion($0) ?? .init(major: 0, minor: 0, patch: 0)) < (PHPVersion($1) ?? .init(major: 0, minor: 0, patch: 0)) }
         let running = phpStatuses.filter { $0.state == .running }.map(\.version).sorted { (PHPVersion($0) ?? .init(major: 0, minor: 0, patch: 0)) < (PHPVersion($1) ?? .init(major: 0, minor: 0, patch: 0)) }
         let selection = phpOverride ?? phpDefault
@@ -553,7 +561,7 @@ public struct ProjectEnvironmentInspector: Sendable {
         else if resolved != nil { resolutionState = .resolved }
         else if let family = selection.flatMap(PHPFamily.init), invalidPHPVersions.contains(where: { PHPVersion($0)?.family == family.description }) { resolutionState = .invalid }
         else { resolutionState = .unavailable }
-        return ProjectObservedPHP(installedVersions: installed, invalidVersions: invalidPHPVersions.sorted(), runningVersions: running, resolvedVersion: resolved, resolvedState: phpState, defaultVersion: phpDefault, overrideVersion: phpOverride, resolutionState: resolutionState, fpmPID: resolvedStatus?.pid, fpmSocket: resolvedStatus?.socket, fpmHealth: resolvedStatus?.health ?? "not-running")
+        return ProjectObservedPHP(installedVersions: installed, invalidVersions: invalidPHPVersions.sorted(), runningVersions: running, resolvedVersion: resolved, resolvedState: phpState, defaultVersion: phpDefault, overrideVersion: phpOverride, resolutionState: resolutionState, fpmPID: resolvedStatus?.pid, fpmSocket: resolvedStatus?.socket, fpmHealth: resolvedStatus?.health ?? "not-running", missingExtensions: resolved.flatMap { missingExtensionsByVersion[$0] } ?? [])
     }
 
     private struct DesiredRead { let state: ProjectDesiredEnvironment; let error: String?; let spec: ProjectEnvironmentSpec? }

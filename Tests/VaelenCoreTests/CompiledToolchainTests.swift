@@ -52,6 +52,35 @@ final class CompiledToolchainTests: XCTestCase {
         XCTAssertFalse(go.isInstalled("1.23.4"))
     }
 
+    func testGoPreferredInstalledVersionFallsBackWithoutStoredDefault() throws {
+        let root = try makeLayout()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root)
+        let go = GoToolchainManager(layout: layout)
+        XCTAssertNil(go.preferredInstalledVersion(at: nil))
+        for version in ["1.23.4", "1.24.5"] {
+            let bin = go.goExecutableURL(version)
+            try FileManager.default.createDirectory(at: bin.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("#!/bin/sh\n".utf8).write(to: bin)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path)
+        }
+        let bare = root.appendingPathComponent("bare", isDirectory: true)
+        try FileManager.default.createDirectory(at: bare, withIntermediateDirectories: true)
+        XCTAssertNil(go.defaultVersion())
+        XCTAssertEqual(go.preferredInstalledVersion(at: bare), "1.24.5")
+        XCTAssertEqual(go.preferredInstalledVersion(at: nil), "1.24.5")
+        let minimumProject = root.appendingPathComponent("minimum", isDirectory: true)
+        try FileManager.default.createDirectory(at: minimumProject, withIntermediateDirectories: true)
+        try Data("module example.com/x\n\ngo 1.24\n".utf8).write(to: minimumProject.appendingPathComponent("go.mod"))
+        XCTAssertEqual(go.preferredInstalledVersion(at: minimumProject), "1.24.5")
+        try go.setDefault("1.23.4")
+        XCTAssertEqual(go.preferredInstalledVersion(at: bare), "1.23.4")
+        let exactProject = root.appendingPathComponent("exact", isDirectory: true)
+        try FileManager.default.createDirectory(at: exactProject, withIntermediateDirectories: true)
+        try Data("module example.com/x\n\ngo 1.23\n\ntoolchain go1.23.4\n".utf8).write(to: exactProject.appendingPathComponent("go.mod"))
+        XCTAssertEqual(go.preferredInstalledVersion(at: exactProject), "1.23.4")
+    }
+
     func testRustRequiredChannelAndInstalledListing() throws {
         let root = try makeLayout()
         defer { try? FileManager.default.removeItem(at: root) }

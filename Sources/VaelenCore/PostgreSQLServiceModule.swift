@@ -339,7 +339,10 @@ public final class PostgreSQLServiceModule: @unchecked Sendable {
     public func start(id: ServiceInstanceID) throws {
         lock.lock(); defer { lock.unlock() }
         guard let record = try repository.instance(id) else { throw PostgreSQLServiceError.missingInstance }
-        if let status = try? self.status(id: id), status.health == "healthy" { return }
+        if let status = try? self.status(id: id), status.health == "healthy" {
+            try ensurePostgresRole(package: validatedPackage(), port: record.endpoint.portNumbers.first)
+            return
+        }
         if let evidence = readEvidence(id), processExists(evidence.pid) { throw PostgreSQLServiceError.processIdentityMismatch }
         guard dataDirectoryIsReady(record, id: id) else { throw PostgreSQLServiceError.invalidDataDirectory }
         let package = try validatedPackage()
@@ -376,10 +379,20 @@ public final class PostgreSQLServiceModule: @unchecked Sendable {
         ownedProcesses[id.name.value] = server
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
-            if try status(id: id).health == "healthy" { return }
+            if try status(id: id).health == "healthy" {
+                try ensurePostgresRole(package: package, port: port)
+                return
+            }
             usleep(100_000)
         }
         throw PostgreSQLServiceError.processFailure("PostgreSQL started but did not pass its exact data-directory and version health check; process evidence was retained.")
+    }
+
+    private func ensurePostgresRole(package: URL, port: Int?) throws {
+        guard let port else { return }
+        let sql = "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres') THEN CREATE ROLE postgres WITH LOGIN SUPERUSER; END IF; END $$;"
+        let result = try run(package.appendingPathComponent("bin/psql"), ["-h", "127.0.0.1", "-p", String(port), "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", sql], timeout: 15)
+        guard result.status == 0 else { throw PostgreSQLServiceError.processFailure(result.output) }
     }
 
     public func stop(id: ServiceInstanceID) throws {

@@ -158,6 +158,8 @@ struct SettingsChip: View {
         Text(text)
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(accent ? Color.primary : Color.secondary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 7)
             .frame(height: 20)
             .background(accent ? selectedAccent.color(for: colorScheme).opacity(0.4) : Color.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -167,6 +169,8 @@ struct SettingsChip: View {
 struct SettingsPrimaryButtonStyle: ButtonStyle {
     var height: CGFloat = 24
     var cornerRadius: CGFloat = 6
+
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         let accent = VaelenAccent(rawValue: UserDefaults.standard.string(forKey: "dev.vaelen.settings.accent") ?? "daybreak") ?? .daybreak
@@ -185,7 +189,7 @@ struct SettingsPrimaryButtonStyle: ButtonStyle {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .opacity(configuration.isPressed ? 0.84 : 1)
+            .opacity(configuration.isPressed ? 0.84 : isEnabled ? 1 : 0.45)
     }
 }
 
@@ -291,7 +295,7 @@ func settingsStatusDot(color: Color) -> some View {
     Circle().fill(color).frame(width: 8, height: 8)
 }
 
-struct SettingsLimitStepper: View {
+struct SettingsPrototypeStepper: View {
     @Binding var value: Int
     let step: Int
     let range: ClosedRange<Int>
@@ -484,7 +488,7 @@ struct SitesSettingsPage: View {
                 }
                 SettingsGroup( "New sites") {
                     SettingsRow("Secure with HTTPS", detail: "New sites open at https://name.test.") {
-                        Toggle("", isOn: $secureHTTPS).toggleStyle(SettingsSwitchToggleStyle()).labelsHidden().accessibilityLabel("Secure with HTTPS")
+                        Toggle("", isOn: $secureHTTPS).toggleStyle(SettingsPrototypeToggleStyle()).labelsHidden().accessibilityLabel("Secure with HTTPS")
                     }
                     SettingsRow("Default PHP", detail: "Sites without a version file use this.") {
                         SettingsPopup(value: Binding(get: { resolvedDefaultPHP }, set: { defaultPHPFamily = $0 }), options: phpFamilies) { value in
@@ -557,7 +561,7 @@ struct SitesSettingsPage: View {
     }
 
     @ViewBuilder private func linkedRow(_ project: ProjectWire, showsDivider: Bool = false) -> some View {
-        SettingsRow(project.name, detail: "\(displayPath(project.path)) → \(linkedHost(project))", leading: AnyView(
+        SettingsRow(project.name, detail: project.availability != PathAvailability.available.rawValue ? "\(displayPath(project.path)) · Folder missing" : "\(displayPath(project.path)) → \(linkedHost(project))", leading: AnyView(
             SettingsSiteTile(letter: settingsFrameworkInitial(project.detectedFramework), color: settingsFrameworkColor(project.detectedFramework))
         ), control: {
             HStack(spacing: 6) {
@@ -631,7 +635,7 @@ struct NodeSettingsPage: View {
                             HStack(spacing: 6) {
                                 SettingsChip(text: channelChip(for: version), accent: isDefault)
                                 Text(isDefault ? "Default · \(siteCount(for: version)) site\(siteCount(for: version) == 1 ? "" : "s")" : "\(siteCount(for: version)) site\(siteCount(for: version) == 1 ? "" : "s")")
-                                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }) {
                             if isDefault {
@@ -663,7 +667,7 @@ struct NodeSettingsPage: View {
                 }
                 SettingsGroup("Package managers") {
                     SettingsRow("Corepack", detail: "Use the pnpm or yarn version a project pins.") {
-                        Toggle("", isOn: $corepackEnabled).toggleStyle(SettingsSwitchToggleStyle()).labelsHidden().accessibilityLabel("Corepack")
+                        Toggle("", isOn: $corepackEnabled).toggleStyle(SettingsPrototypeToggleStyle()).labelsHidden().accessibilityLabel("Corepack")
                     }
                     SettingsRow("npm") {
                         SettingsFieldPill(minWidth: 64) { Text(npmVersion) }
@@ -754,7 +758,7 @@ struct RustSettingsPage: View {
                             SettingsRichRow("Rust \(version)", detail: {
                                 HStack(spacing: 6) {
                                     if snapshot.defaultVersion == version { SettingsChip(text: "default", accent: true) }
-                                    Text("Installed by Vaelen").font(.system(size: 11)).foregroundStyle(.secondary)
+                                    Text("Installed by Vaelen").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                                 }
                             }) {
                                 HStack(spacing: 10) {
@@ -788,7 +792,7 @@ struct RustSettingsPage: View {
                 }
                 SettingsGroup("Builds", footnote: "Reclaim only cleans stopped projects and lists what it removes first.") {
                     SettingsRow("Rebuild on save", detail: "The previous build keeps serving until the new one is ready.") {
-                        Toggle("", isOn: $rebuildOnSave).toggleStyle(SettingsSwitchToggleStyle()).labelsHidden().accessibilityLabel("Rebuild on save")
+                        Toggle("", isOn: $rebuildOnSave).toggleStyle(SettingsPrototypeToggleStyle()).labelsHidden().accessibilityLabel("Rebuild on save")
                     }
                     SettingsRow("Shared build cache", detail: model.rustToolchainSnapshot?.cacheSizeBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Unknown") {
                         Button("Reclaim…") {
@@ -833,7 +837,7 @@ struct GoSettingsPage: View {
                             SettingsRichRow("Go \(version)", detail: {
                                 HStack(spacing: 6) {
                                     if snapshot.defaultVersion == version { SettingsChip(text: "default", accent: true) }
-                                    Text("Installed by Vaelen").font(.system(size: 11)).foregroundStyle(.secondary)
+                                    Text("Installed by Vaelen").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                                 }
                             }) {
                                 HStack(spacing: 10) {
@@ -867,7 +871,7 @@ struct GoSettingsPage: View {
                 }
                 SettingsGroup("Builds", footnote: "Reclaim only cleans stopped projects and lists what it removes first.") {
                     SettingsRow("Rebuild on save", detail: "The previous build keeps serving until the new one is ready.") {
-                        Toggle("", isOn: $rebuildOnSave).toggleStyle(SettingsSwitchToggleStyle()).labelsHidden().accessibilityLabel("Rebuild on save")
+                        Toggle("", isOn: $rebuildOnSave).toggleStyle(SettingsPrototypeToggleStyle()).labelsHidden().accessibilityLabel("Rebuild on save")
                     }
                     SettingsRow("Build cache", detail: model.goToolchainSnapshot?.cacheSizeBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Unknown") {
                         Button("Reclaim…") {
@@ -1066,7 +1070,7 @@ struct DomainsSettingsPage: View {
                 SettingsGroup("Ports") {
                     SettingsRow("Use standard ports", detail: "Sites open without :8443. Needs your password once.") {
                         Toggle("", isOn: Binding(get: { portsOn }, set: { action = $0 ? .portsEnable : .portsDisable }))
-                            .toggleStyle(SettingsSwitchToggleStyle())
+                            .toggleStyle(SettingsPrototypeToggleStyle())
                             .labelsHidden()
                             .accessibilityLabel("Use standard ports")
                             .disabled(status.2 == nil)
@@ -1395,7 +1399,7 @@ struct SharingSettingsPage: View {
                 }
                 SettingsGroup("Options") {
                     SettingsRow("Stop sharing when Vaelen quits") {
-                        Toggle("", isOn: $stopOnQuit).toggleStyle(SettingsSwitchToggleStyle()).labelsHidden().accessibilityLabel("Stop sharing when Vaelen quits")
+                        Toggle("", isOn: $stopOnQuit).toggleStyle(SettingsPrototypeToggleStyle()).labelsHidden().accessibilityLabel("Stop sharing when Vaelen quits")
                     }
                     SettingsRow("Share a site") {
                         SettingsPopup(value: Binding(get: { selectedSiteName }, set: { name in
@@ -1461,7 +1465,7 @@ struct IntegrationsSettingsPage: View {
                     }) {
                         HStack(spacing: 6) {
                             SettingsChip(text: "Later")
-                            Toggle("", isOn: .constant(false)).toggleStyle(SettingsSwitchToggleStyle()).labelsHidden().opacity(0.45).disabled(true).accessibilityLabel("MCP server")
+                            Toggle("", isOn: .constant(false)).toggleStyle(SettingsPrototypeToggleStyle()).labelsHidden().opacity(0.45).disabled(true).accessibilityLabel("MCP server")
                         }
                     }
                     SettingsRichRow("Bring your own key", leading: AnyView(

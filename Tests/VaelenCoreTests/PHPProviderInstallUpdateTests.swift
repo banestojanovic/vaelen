@@ -157,9 +157,6 @@ final class PHPProviderInstallUpdateTests: XCTestCase {
     /// shipped pin, installs, runs, serves, stops, and becomes the default with
     /// no local distribution configuration.
     func testLatestStableInstallsFromProviderActivatesAndBecomesDefault() throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires a genuine network download of a real PHP package; skipped on CI")
-        }
         // A non-bundled family, so this exercises a genuine network download
         // rather than the application's own bundled pair.
         let pinned = try Self.pinnedVersion(family: "8.3")

@@ -5,8 +5,16 @@ import VaelenIPC
 
 extension CoreRequestDispatcher {
     public func reconcilePersistedRoutesOnStartup() async throws {
+        let pruneIssues = await pruneRoutesForGoneProjects()
+        if !pruneIssues.isEmpty {
+            logger.warning("Startup route pruning reported: \(pruneIssues.joined(separator: "; "), privacy: .public)")
+        }
+        let socketIssues = await reresolvePHPSockets()
+        if !socketIssues.isEmpty {
+            logger.warning("Startup PHP socket re-resolution reported: \(socketIssues.joined(separator: "; "), privacy: .public)")
+        }
         if (await router.status()).state == .running {
-            try await router.reconcile(routes: routeIntents.values.map(\.route))
+            try await router.reconcile(routes: servedRoutes)
         }
         _ = try await completeProxyDeletionsIfConverged()
         let summary = try await reconcileParkedProjectRoutes()
@@ -14,6 +22,121 @@ extension CoreRequestDispatcher {
             logger.warning("Startup park route reconciliation reported conflicts/issues: \((summary.conflicts + summary.issues).joined(separator: "; "), privacy: .public)")
         }
         startParkedProjectRouteMonitoring()
+    }
+
+    var servedRoutes: [Route] {
+        routeIntents.values.filter { !routesExcludedForMissingFolders.contains($0.route.id) }.map(\.route)
+    }
+
+    func refreshMissingFolderRouteServing(for project: Project) async {
+        let paths = CanonicalPathService()
+        let projectID = project.id?.rawValue
+        let ids = routeIntents.values.filter { intent in
+            (projectID != nil && intent.projectID == projectID)
+                || intent.projectPath.map { paths.canonicalize($0).string == project.rootPath.string } == true
+        }.map(\.route.id)
+        guard !ids.isEmpty else { return }
+        let shouldExclude = project.availability != .available
+        var changed = false
+        for id in ids {
+            if shouldExclude, !routesExcludedForMissingFolders.contains(id) {
+                routesExcludedForMissingFolders.insert(id); changed = true
+            }
+            if !shouldExclude, routesExcludedForMissingFolders.contains(id) {
+                routesExcludedForMissingFolders.remove(id); changed = true
+            }
+        }
+        if changed, (await router.status()).state == .running {
+            try? await router.reconcile(routes: servedRoutes)
+        }
+    }
+
+    func pruneRoutesForGoneProjects() async -> [String] {
+        guard let routeRepository else { return [] }
+        let linked = (try? await registry.linkedProjects()) ?? []
+        let parked = (try? await registry.parkedPaths()) ?? []
+        let parkOwnedIDs = Set(((try? routeRepository.parkRouteOwnerships()) ?? []).map(\.routeID))
+        let paths = CanonicalPathService()
+        let linkedByID = Dictionary(uniqueKeysWithValues: linked.compactMap { project in project.id.map { ($0.rawValue, project) } })
+        let linkedByPath = Dictionary(uniqueKeysWithValues: linked.map { ($0.rootPath.string, $0) })
+        routesExcludedForMissingFolders.removeAll()
+        var issues = [String]()
+        for intent in routeIntents.values.sorted(by: { $0.route.hostname < $1.route.hostname }) {
+            let linkedProject = intent.projectID.flatMap { linkedByID[$0] }
+                ?? intent.projectPath.flatMap { linkedByPath[paths.canonicalize($0).string] }
+            if let linkedProject {
+                if linkedProject.availability != .available {
+                    routesExcludedForMissingFolders.insert(intent.route.id)
+                    issues.append("Excluded route \(intent.route.hostname) while its project folder is unavailable")
+                }
+                continue
+            }
+            if parkOwnedIDs.contains(intent.route.id) { continue }
+            let drop: Bool
+            if intent.projectID != nil {
+                drop = true
+            } else if let projectPath = intent.projectPath {
+                let canonical = paths.canonicalize(projectPath)
+                if paths.availability(of: canonical) != .available {
+                    drop = true
+                } else if parked.contains(where: { canonical.string == $0.rootPath.string || canonical.string.hasPrefix($0.rootPath.string.hasSuffix("/") ? $0.rootPath.string : $0.rootPath.string + "/") }) {
+                    drop = false
+                } else {
+                    drop = true
+                }
+            } else {
+                drop = false
+            }
+            guard drop else { continue }
+            do {
+                try routeRepository.remove(id: intent.route.id)
+                routeIntents.removeValue(forKey: intent.route.id)
+                if let proxies = localProxyRepository, let record = (try? proxies.list())?.first(where: { $0.routeID == intent.route.id }) {
+                    try? proxies.markDeleting(routeID: intent.route.id, expectedRoute: record.route)
+                    try? proxies.removeRecord(routeID: intent.route.id, expectedRoute: record.route)
+                }
+                issues.append("Dropped route \(intent.route.hostname) for a gone project")
+            } catch {
+                issues.append("\(intent.route.hostname): could not drop route for a gone project: \(error.localizedDescription)")
+            }
+        }
+        return issues
+    }
+
+    func removeRoutes(forProjectID projectID: UUID, projectPath: String) async throws {
+        guard let routeRepository else { return }
+        let paths = CanonicalPathService()
+        let canonicalPath = paths.canonicalize(projectPath).string
+        let parked = (try? await registry.parkedPaths()) ?? []
+        let underParkedRoot = parked.contains { root in
+            let rootPath = root.rootPath.string
+            return canonicalPath.hasPrefix(rootPath.hasSuffix("/") ? rootPath : rootPath + "/")
+        }
+        let parkOwnedIDs: Set<RouteID> = underParkedRoot ? Set(((try? routeRepository.parkRouteOwnerships()) ?? []).filter { $0.childPath == canonicalPath }.map(\.routeID)) : []
+        if underParkedRoot {
+            try routeRepository.disassociateProject(projectID: projectID)
+            for (routeID, intent) in Array(routeIntents) where intent.projectID == projectID && parkOwnedIDs.contains(routeID) {
+                routeIntents[routeID] = RouteIntent(route: intent.route, projectPath: intent.projectPath)
+                routesExcludedForMissingFolders.remove(routeID)
+            }
+        }
+        let ids = routeIntents.values.filter { intent in
+            !parkOwnedIDs.contains(intent.route.id)
+                && (intent.projectID == projectID
+                    || intent.projectPath.map { paths.canonicalize($0).string == canonicalPath } == true)
+        }.map(\.route.id)
+        for id in ids {
+            try routeRepository.remove(id: id)
+            routeIntents.removeValue(forKey: id)
+            routesExcludedForMissingFolders.remove(id)
+            if let proxies = localProxyRepository, let record = (try? proxies.list())?.first(where: { $0.routeID == id }) {
+                try? proxies.markDeleting(routeID: id, expectedRoute: record.route)
+                try? proxies.removeRecord(routeID: id, expectedRoute: record.route)
+            }
+        }
+        if !ids.isEmpty, (await router.status()).state == .running {
+            try await router.reconcile(routes: servedRoutes)
+        }
     }
 
     public func reconcileParkedProjectRoutes() async throws -> ParkRouteReconciliationSummary {
@@ -192,7 +315,7 @@ extension CoreRequestDispatcher {
             guard let current = routeIntents[ownership.routeID] else { return true }
             return current.projectID == nil && current.projectPath.map({ URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath().path }) == Optional(ownership.childPath)
         }
-        let desiredRoutes = routeIntents.values.filter { !Set(removableOwnerships.map(\.routeID)).contains($0.route.id) }.map(\.route)
+        let desiredRoutes = routeIntents.values.filter { !routesExcludedForMissingFolders.contains($0.route.id) && !Set(removableOwnerships.map(\.routeID)).contains($0.route.id) }.map(\.route)
         var providerReady = false
         let routerStatus = await router.status()
         if routerStatus.state == .running, routerStatus.health == .healthy {
@@ -256,7 +379,7 @@ extension CoreRequestDispatcher {
         }
         let preserved = ownerships.filter { !removable.contains($0) }
         let removeIDs = Set(removable.map(\.routeID))
-        let desiredRoutes = routeIntents.values.filter { !removeIDs.contains($0.route.id) }.map(\.route)
+        let desiredRoutes = routeIntents.values.filter { !routesExcludedForMissingFolders.contains($0.route.id) && !removeIDs.contains($0.route.id) }.map(\.route)
         let status = await router.status()
         if status.state == .running {
             guard status.health == .healthy else { throw IPCErrorPayload(code: .invalidRequest, message: "Unpark was not completed because routing is unhealthy; the parent remains parked and its routes are unchanged.") }

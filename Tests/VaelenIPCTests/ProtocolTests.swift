@@ -47,6 +47,13 @@ final class ProtocolTests: XCTestCase {
         XCTAssertFalse(legacyVersion.xdebugEnabled)
     }
 
+    func testXdebugClientPortFormatUsesPlainInteger() throws {
+        let format = PHPSettingsValues.xdebugClientPortFormat
+        XCTAssertEqual(format.format(9003), "9003")
+        XCTAssertEqual(format.format(65535), "65535")
+        XCTAssertEqual(try format.parseStrategy.parse("9003"), 9003)
+    }
+
     func testProjectPHPSelectionRoundTripsThroughJSON() throws {
         let request = IPCRequest(method: .projectPHP, params: .projectPHP(.init(selector: "syncproof", workingDirectory: "/tmp/syncproof", version: "8.4.23")))
         let decoded = try IPCCodec.decode(IPCRequest.self, from: IPCCodec.encode(request))
@@ -145,7 +152,7 @@ final class ProtocolTests: XCTestCase {
         let payload = TLSTrustResult(status: status, operation: .confirmed, message: "confirmed")
         let response = IPCResponse(id: trust.id, result: .tlsTrust(.init(result: payload)))
         let decoded = try IPCCodec.decode(IPCResponse.self, from: IPCCodec.encode(response))
-        guard case .tlsTrust(let wire)? = decoded.result else { return XCTFail("TLS trust result did not round-trip") }
+        guard case .tlsTrust(let wire)? = decoded.result else { return XCTFail("M13 trust result did not round-trip") }
         XCTAssertEqual(wire.result, payload)
     }
 

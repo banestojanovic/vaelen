@@ -52,6 +52,40 @@ final class PHPModuleTests: XCTestCase {
         try data.write(to: metadata)
         XCTAssertEqual(fixture.module.packageObservations().first?.eligibility, .eligible)
     }
+    func testPackageObservationBoundsHungModuleListProbe() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("php-hung-probe-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root.appendingPathComponent("support", isDirectory: true))
+        let packageDirectory = layout.phpPackagesDirectoryURL.appendingPathComponent("8.4.99", isDirectory: true)
+        try FileManager.default.createDirectory(at: packageDirectory, withIntermediateDirectories: true)
+        let executable = packageDirectory.appendingPathComponent("php")
+        let source = root.appendingPathComponent("php-fixture.c")
+        try Data(#"""
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "-v") == 0) { puts("PHP 8.4.99 hung probe fixture"); return 0; }
+    for (;;) sleep(1);
+}
+"""#.utf8).write(to: source)
+        let compiler = Process()
+        compiler.executableURL = URL(fileURLWithPath: "/usr/bin/clang")
+        compiler.arguments = ["-o", executable.path, source.path]
+        compiler.standardOutput = FileHandle.nullDevice
+        compiler.standardError = FileHandle.nullDevice
+        try compiler.run()
+        compiler.waitUntilExit()
+        XCTAssertEqual(compiler.terminationStatus, 0)
+        let package = PHPPackage(version: "8.4.99", architecture: "arm64", packagePath: packageDirectory.path, cliPath: executable.path, fpmPath: executable.path, source: "hung probe fixture", cliSHA256: "synthetic", fpmSHA256: "synthetic", installedAt: Date())
+        try JSONEncoder().encode(package).write(to: packageDirectory.appendingPathComponent(".vaelen-package.json"))
+        let module = PHPModule(layout: layout, location: FilePHPManifestLocation(manifestURL: root.appendingPathComponent("missing-manifest.json")))
+        let started = Date()
+        let observation = try XCTUnwrap(module.packageObservations().first)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 15)
+        XCTAssertEqual(observation.eligibility, .eligible)
+        XCTAssertEqual(observation.missingExtensions, [])
+    }
     func testRuntimeCatalogKeepsInstalledDefaultAndRunningIndependent() {
         let first = PHPPackage(version: "8.4.23", architecture: "arm64", packagePath: "/php/8.4.23", cliPath: "/php/8.4.23/php", fpmPath: "/php/8.4.23/php-fpm", source: "fixture", cliSHA256: "cli", fpmSHA256: "fpm", installedAt: Date())
         let second = PHPPackage(version: "8.3.30", architecture: "arm64", packagePath: "/php/8.3.30", cliPath: "/php/8.3.30/php", fpmPath: "/php/8.3.30/php-fpm", source: "fixture", cliSHA256: "cli", fpmSHA256: "fpm", installedAt: Date())

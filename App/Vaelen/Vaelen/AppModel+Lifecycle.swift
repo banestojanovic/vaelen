@@ -340,17 +340,8 @@ func reconcileProjectRelationships(using client: VaelenCoreClient) async throws 
         let stopServices = UserDefaults.standard.object(forKey: "dev.vaelen.settings.stopServicesWhenQuitting") as? Bool ?? true
         Self.quitLogger.info("quitVaelen stopServices=\(stopServices, privacy: .public)")
         do {
-            try await shutdownClient.connect()
-            let result = await withTaskGroup(of: CoreShutdownResponse?.self) { group in
-                group.addTask { try? await shutdownClient.shutdown(stopServices: stopServices) }
-                group.addTask {
-                    try? await Task.sleep(for: .seconds(10))
-                    return nil
-                }
-                let first = await group.next()
-                group.cancelAll()
-                return first ?? nil
-            }
+            try await shutdownClient.connectWithin(.seconds(5))
+            let result = await shutdownClient.shutdownWithin(stopServices: stopServices, timeout: .seconds(10))
             if let result {
                 Self.quitLogger.info("quitVaelen shutdown response completed=\(result.completed, privacy: .public) components=\(result.components.count, privacy: .public)")
                 if !result.completed {
@@ -362,8 +353,11 @@ func reconcileProjectRelationships(using client: VaelenCoreClient) async throws 
                 NSLog("Vaelen Core shutdown timed out; exiting app and relying on Core parent-exit cleanup")
             }
         } catch {
-            Self.quitLogger.info("quitVaelen shutdown failed error=\(error.localizedDescription, privacy: .public)")
-            NSLog("Vaelen Core shutdown request failed; exiting app and relying on Core parent-exit cleanup: %@", error.localizedDescription)
+            Self.quitLogger.info("quitVaelen shutdown connect failed error=\(error.localizedDescription, privacy: .public)")
+            NSLog("Vaelen Core shutdown connection failed; trying the existing connection: %@", error.localizedDescription)
+            if let client {
+                _ = await client.shutdownWithin(stopServices: stopServices, timeout: .seconds(5))
+            }
         }
         _ = VaelenActivitySignal.markInactive()
         await shutdownClient.disconnect()

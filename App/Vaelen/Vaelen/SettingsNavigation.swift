@@ -98,6 +98,7 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
 struct SettingsView: View {
     let model: AppModel
     @State private var selection: SettingsPage
+    @State private var serviceListResetToken = 0
     @State private var searchText = ""
     @FocusState private var searchIsFocused: Bool
     @AppStorage("dev.vaelen.settings.appearance") private var appearance = "system"
@@ -157,6 +158,7 @@ struct SettingsView: View {
                             }
                             ForEach(group.1) { page in
                                 SettingsSidebarRow(page: page, isSelected: selection == page, showsNotice: page == .integrations, showsUpdate: page == .php && !model.phpInstallableUpdates.isEmpty) {
+                                    if page == .services { serviceListResetToken += 1 }
                                     selection = page
                                 }
                             }
@@ -176,7 +178,7 @@ struct SettingsView: View {
                 switch selection {
                 case .general: GeneralSettingsView()
                 case .appearance: AppearanceSettingsView()
-                case .services: ServicesSettingsView(model: model)
+                case .services: ServicesSettingsView(model: model, listResetToken: serviceListResetToken)
                 case .projects: SitesSettingsPage(model: model)
                 case .php: PHPSettingsView(model: model)
                 case .network: DomainsSettingsPage(model: model)

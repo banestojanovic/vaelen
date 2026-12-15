@@ -279,7 +279,7 @@ final class HumanOutputTests: XCTestCase {
     }
 
     func testWrappingPreservesRepeatedSpacesAndUnicodeContentExactly() {
-        let value = "Project  résumé  東京   path: /Users/example/Code/space  name/長い-directory-segment"
+        let value = "Project  résumé  東京   path: /Users/banes/Code/space  name/長い-directory-segment"
         let wrapped = HumanOutput.wrap(value, width: 24)
         XCTAssertNotEqual(wrapped, value)
         XCTAssertEqual(wrapped.replacingOccurrences(of: "\n", with: ""), value)
@@ -310,7 +310,7 @@ final class HumanOutputTests: XCTestCase {
     }
 
     func testPathWrapPrefersSlashComponentBoundaryWhenComponentFits() {
-        let path = "root=/Users/example/Code/callthewaiter/public"
+        let path = "root=/Users/banes/Code/callthewaiter/public"
         let output = HumanOutput.wrap(path, width: 40, firstPrefix: "Target: ", nextPrefix: "  ")
         XCTAssertTrue(output.split(separator: "\n").contains { $0.hasSuffix("/public") }, output)
     }

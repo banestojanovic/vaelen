@@ -11,9 +11,9 @@ final class ServiceDataBackupEndToEndTests: XCTestCase {
         guard let valPath = ProcessInfo.processInfo.environment["VAELEN_VAL_EXECUTABLE"],
               let postgresqlPackage = ProcessInfo.processInfo.environment["VAELEN_TEST_POSTGRESQL_PACKAGE_ROOT"],
               let valkeyPackage = ProcessInfo.processInfo.environment["VAELEN_TEST_VALKEY_PACKAGE_ROOT"] else {
-            throw XCTSkip("Set VAELEN_VAL_EXECUTABLE, VAELEN_TEST_MYSQL_PACKAGE_ROOT, VAELEN_TEST_POSTGRESQL_PACKAGE_ROOT and VAELEN_TEST_VALKEY_PACKAGE_ROOT to run this test.")
+            throw XCTSkip("Run Scripts/tests/service-data-backup-recovery-test.sh to supply val and verified service package fixtures.")
         }
-        let mysqlPackagePath = URL(fileURLWithPath: ProcessInfo.processInfo.environment["VAELEN_TEST_MYSQL_PACKAGE_ROOT"] ?? "/private/tmp/vaelen-missing-mysql-package", isDirectory: true)
+        let mysqlPackagePath = URL(fileURLWithPath: "/Users/banes/Library/Application Support/Vaelen/packages/mysql/8.4.11", isDirectory: true)
         guard FileManager.default.isExecutableFile(atPath: mysqlPackagePath.appendingPathComponent("bin/mysqld").path) else { throw XCTSkip("The installed read-only MySQL 8.4.11 package is unavailable.") }
         let root = URL(fileURLWithPath: "/private/tmp/vdb-\(UUID().uuidString)", isDirectory: true)
         let hostNetworkBefore = try hostNetworkSnapshot()

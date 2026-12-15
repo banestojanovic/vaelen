@@ -220,6 +220,101 @@ final class CompiledSiteDispatcherTests: XCTestCase {
         XCTAssertEqual(listed.availableCommands, ["migrate", "queue:work"])
     }
 
+    func testGoProfileLaunchesInstanceOnProfilePortThroughDispatcher() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-go-profile-\(UUID().uuidString)", isDirectory: true)
+        let projectRoot = root.appendingPathComponent("godemo", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectRoot, withIntermediateDirectories: true)
+        try Data("module example.com/godemo\n\ngo 1.24\n".utf8).write(to: projectRoot.appendingPathComponent("go.mod"))
+        try Data("package main\n\nfunc main() {}\n".utf8).write(to: projectRoot.appendingPathComponent("main.go"))
+        let layout = VaelenFilesystemLayout(rootURL: root.appendingPathComponent("support", isDirectory: true))
+        let go = GoToolchainManager(layout: layout)
+        let rust = RustToolchainManager(layout: layout)
+        func writeExecutable(_ url: URL, _ script: String) throws {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(script.utf8).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        try writeExecutable(rust.samplyExecutableURL, "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = \"--\" ]; then shift; break; fi; shift; done\nexec \"$@\"\n")
+        try writeExecutable(go.goExecutableURL("1.24.5"), #"""
+#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; *) shift;; esac; done
+cat > "$out" <<'PYEOF'
+#!/usr/bin/python3
+import os, socket
+port = int(os.environ["PORT"])
+listener = socket.socket()
+listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+listener.bind(("127.0.0.1", port))
+listener.listen(8)
+while True:
+    client, _ = listener.accept()
+    try:
+        client.recv(4096)
+        client.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+    except Exception:
+        pass
+    client.close()
+PYEOF
+chmod +x "$out"
+"""#)
+        let store = try SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))
+        let registry = ProjectRegistry(store: store)
+        let routes = RouteIntentRepository(store: store)
+        let router = InMemoryRouter()
+        try await router.start()
+        let supervisor = CompiledSiteSupervisor(layout: layout, builders: [.rust: FakeCompiledBuilder(), .go: FakeCompiledBuilder()], editorScheme: { "vscode" })
+        let dispatcher = try CoreRequestDispatcher(
+            runtime: .init(version: "test", pid: 1),
+            registry: registry,
+            router: router,
+            routeRepository: routes,
+            compiledSites: supervisor,
+            rust: rust,
+            go: go
+        )
+        await addTeardownBlock {
+            for recording in await dispatcher.profileRecordings.values {
+                recording.process.terminate()
+            }
+            for task in await dispatcher.profileStopTasks.values {
+                task.cancel()
+            }
+            await supervisor.stopAll()
+            try? await router.stop()
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let project = try await registry.link(path: projectRoot, name: "godemo")
+        let linkedID = try XCTUnwrap(project.id)
+        await addTeardownBlock {
+            try? FileManager.default.removeItem(at: VaelenFilesystemLayout().cacheDirectoryURL.appendingPathComponent("profile/\(linkedID.rawValue.uuidString)", isDirectory: true))
+        }
+        let assignedOptional = try await registry.compiledSite(for: linkedID)
+        let assigned = try XCTUnwrap(assignedOptional)
+        XCTAssertEqual(assigned.kind, .go)
+
+        func dispatch(_ action: ProjectCompiledSiteAction) async throws -> ProjectCompiledSiteResult {
+            let request = IPCRequest(method: .projectCompiledSite, params: .projectCompiledSite(.init(selector: projectRoot.path, workingDirectory: root.path, compiledAction: action, rebuildOnSave: false)))
+            let response = await dispatcher.dispatch(request, handshaken: true).response
+            guard case .projectCompiledSite(let result)? = response.result else {
+                return XCTFail("expected compiled site result, got \(String(describing: response.error))") as! ProjectCompiledSiteResult
+            }
+            return result
+        }
+
+        _ = try await dispatch(.route)
+        _ = try await dispatch(.start)
+        let running = try await pollCompiled(dispatcher: dispatcher, projectRoot: projectRoot, root: root) { $0?.state == .running }
+        XCTAssertEqual(running?.activePort, assigned.port, "snapshot=\(String(describing: running))")
+
+        let profiled = try await dispatch(.profile)
+        XCTAssertEqual(profiled.profileRecording, true, profiled.detail ?? "nil")
+        let intent = try XCTUnwrap(routes.all().first)
+        guard case .http(_, let profilePort) = intent.route.target else { return XCTFail("expected http route target, got \(intent.route.target)") }
+        XCTAssertNotEqual(profilePort, assigned.port)
+    }
+
     private func pollCompiled(dispatcher: CoreRequestDispatcher, projectRoot: URL, root: URL, timeout: TimeInterval = 20, where predicate: (CompiledSiteSnapshot?) -> Bool) async throws -> CompiledSiteSnapshot? {
         let deadline = Date().addingTimeInterval(timeout)
         var latest: CompiledSiteSnapshot?

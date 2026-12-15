@@ -222,8 +222,8 @@ final class MySQLModuleTests: XCTestCase {
     }
 
     func testOfficialArchiveInitializesPersistsAndStopsCleanly() throws {
-        let archive = URL(fileURLWithPath: "/private/tmp/vaelen-downloads/mysql-8.4.11-macos15-arm64.tar.gz")
-        guard FileManager.default.fileExists(atPath: archive.path) else { throw XCTSkip("MySQL archive fixture is not available") }
+        let archive = URL(fileURLWithPath: "/var/folders/9b/1f1sf2v51_36ys9ngvlqzc8c0000gn/T/opencode/mysql-8.4.11-macos15-arm64.tar.gz")
+        guard FileManager.default.fileExists(atPath: archive.path) else { throw XCTSkip("M5 artifact fixture is not available") }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-mysql-\(UUID().uuidString)")
         defer { makeWritableAndRemove(root) }
         let source = MySQLManifest.official8_4_11

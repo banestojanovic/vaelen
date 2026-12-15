@@ -71,6 +71,7 @@ private struct ServiceStatus {
 
 struct ServicesSettingsView: View {
     let model: AppModel
+    var listResetToken = 0
     @Environment(\.openWindow) private var openWindow
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedServiceID: String?
@@ -84,8 +85,9 @@ struct ServicesSettingsView: View {
     @State private var restoreBundleURL: URL?
     @State private var restoreBundleWarning: String?
 
-    init(model: AppModel) {
+    init(model: AppModel, listResetToken: Int = 0) {
         self.model = model
+        self.listResetToken = listResetToken
         let preselected = ProcessInfo.processInfo.environment["VAELEN_SETTINGS_SERVICE"]
         _selectedServiceID = State(initialValue: preselected?.isEmpty == false ? preselected : nil)
         _showingAddService = State(initialValue: ProcessInfo.processInfo.environment["VAELEN_SETTINGS_SHEET"] == "add")
@@ -163,10 +165,7 @@ struct ServicesSettingsView: View {
     private var mailpitStatus: MailpitStatus? { observation?.7 ?? model.mailpitStatus }
 
     private func busyText(for id: String) -> String? {
-        guard let operation = model.serviceOperation else { return nil }
-        let keywords: [String: String] = ["mysql": "mysql", "mariadb": "mariadb", "mongodb": "mongo", "meilisearch": "meilisearch", "typesense": "typesense", "minio": "minio", "mailpit": "mailpit", "caddy": "caddy", "postgresql": "postgresql", "valkey": "valkey", "dns": "dns"]
-        guard let keyword = keywords[id], operation.lowercased().contains(keyword) else { return nil }
-        return operation.hasPrefix("Stopping") ? "Stopping" : "Starting"
+        ServiceControlPresentation.busyText(operation: model.serviceOperation, serviceID: id)
     }
 
     private func status(for id: String) -> ServiceStatus {
@@ -357,6 +356,9 @@ struct ServicesSettingsView: View {
                 restoreBundleWarning = nil
             }
         }
+        .onChange(of: listResetToken) { _, _ in
+            goBack()
+        }
     }
 
     private var headerTitle: String {
@@ -492,7 +494,7 @@ struct ServicesSettingsView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(descriptor.displayTitle), \(status.text)")
             Toggle("", isOn: Binding(get: { status.isOn }, set: { setServiceRunning(descriptor.id, $0) }))
-                .toggleStyle(SettingsSwitchToggleStyle())
+                .toggleStyle(SettingsPrototypeToggleStyle())
                 .labelsHidden()
                 .disabled(!status.switchEnabled)
                 .accessibilityLabel(descriptor.name)
@@ -511,6 +513,22 @@ struct ServicesSettingsView: View {
         let installed: Bool
         let serviceID: String?
         let install: (() -> Void)?
+        var packageNote: String? = nil
+    }
+
+    private func packageMissingNote(serviceID: String, installed: Bool) -> String? {
+        guard !installed else { return nil }
+        let kind: ProjectServiceKind?
+        switch serviceID {
+        case "postgresql": kind = .postgresql
+        case "valkey": kind = .valkey
+        case "mysql": kind = .mysql
+        default: kind = nil
+        }
+        guard let kind else { return nil }
+        let count = instanceEntries(kind: kind).count
+        guard count > 0 else { return nil }
+        return "Package missing · \(count) instance\(count == 1 ? "" : "s")"
     }
 
     private var catalogItems: [CatalogItem] {
@@ -520,13 +538,13 @@ struct ServicesSettingsView: View {
         let meiliInstalled = model.meilisearchStatus.map { $0.installedVersion != nil || $0.state != .notInstalled } ?? false
         let typesenseInstalled = model.typesenseStatus.map { $0.installedVersion != nil || $0.state != .notInstalled } ?? false
         let minioInstalled = model.minioStatus.map { $0.installedVersion != nil || $0.state != .notInstalled } ?? false
-        let mailpitInstalled = mailpitStatus.map { $0.installedVersion != nil || $0.state != .notInstalled } ?? false
+        let mailpitInstalled = model.mailpitStatus.map { $0.installedVersion != nil || $0.state != .notInstalled } ?? false
         return [
-            CatalogItem(name: "MySQL", symbol: "cylinder.split.1x2.fill", colorHex: 0x2F6E9E, description: "Relational database. Laravel default.", installed: mysqlInstalled, serviceID: "mysql", install: { Task { await model.installMySQL() } }),
+            CatalogItem(name: "MySQL", symbol: "cylinder.split.1x2.fill", colorHex: 0x2F6E9E, description: "Relational database. Laravel default.", installed: mysqlInstalled, serviceID: "mysql", install: { Task { await model.installMySQL() } }, packageNote: packageMissingNote(serviceID: "mysql", installed: mysqlInstalled)),
             CatalogItem(name: "MariaDB", symbol: "cylinder.split.1x2", colorHex: 0x5E4A3A, description: "MySQL-compatible database.", installed: mariaDBInstalled, serviceID: "mariadb", install: { Task { await model.installMariaDB() } }),
-            CatalogItem(name: "PostgreSQL", symbol: "cylinder.split.1x2.fill", colorHex: 0x3D6A99, description: "Relational database with rich types.", installed: model.postgresqlPackageInstalled, serviceID: "postgresql", install: { Task { await model.installPostgreSQL() } }),
+            CatalogItem(name: "PostgreSQL", symbol: "cylinder.split.1x2.fill", colorHex: 0x3D6A99, description: "Relational database with rich types.", installed: model.postgresqlPackageInstalled, serviceID: "postgresql", install: { Task { await model.installPostgreSQL() } }, packageNote: packageMissingNote(serviceID: "postgresql", installed: model.postgresqlPackageInstalled)),
             CatalogItem(name: "MongoDB", symbol: "cylinder.split.1x2", colorHex: 0x3A7D44, description: "Document database.", installed: mongoInstalled, serviceID: "mongodb", install: { Task { await model.installMongoDB() } }),
-            CatalogItem(name: "Valkey", symbol: "bolt.fill", colorHex: 0xC2453B, description: "Redis-compatible cache and queues.", installed: model.valkeyPackageInstalled, serviceID: "valkey", install: { Task { await model.installValkey() } }),
+            CatalogItem(name: "Valkey", symbol: "bolt.fill", colorHex: 0xC2453B, description: "Redis-compatible cache and queues.", installed: model.valkeyPackageInstalled, serviceID: "valkey", install: { Task { await model.installValkey() } }, packageNote: packageMissingNote(serviceID: "valkey", installed: model.valkeyPackageInstalled)),
             CatalogItem(name: "Meilisearch", symbol: "magnifyingglass", colorHex: 0xD3456E, description: "Fast search for Laravel Scout.", installed: meiliInstalled, serviceID: "meilisearch", install: { Task { await model.installMeilisearch() } }),
             CatalogItem(name: "Typesense", symbol: "magnifyingglass.circle.fill", colorHex: 0x4E58C9, description: "Typo-tolerant search engine.", installed: typesenseInstalled, serviceID: "typesense", install: { Task { await model.installTypesense() } }),
             CatalogItem(name: "MinIO", symbol: "externaldrive.fill", colorHex: 0xB5354A, description: "S3-compatible object storage.", installed: minioInstalled, serviceID: "minio", install: { Task { await model.installMinIO() } }),
@@ -572,9 +590,14 @@ struct ServicesSettingsView: View {
                     Text("Installed").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             } else if let install = item.install {
-                Button("Install") { install() }
-                    .buttonStyle(SettingsPrimaryButtonStyle())
-                    .disabled(model.serviceOperation != nil)
+                HStack(spacing: 8) {
+                    Button("Install") { install() }
+                        .buttonStyle(SettingsPrimaryButtonStyle())
+                        .disabled(model.serviceOperation != nil)
+                    if let packageNote = item.packageNote {
+                        Text(packageNote).font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
             } else {
                 HStack(spacing: 6) {
                     settingsStatusDot(color: .secondary)
@@ -600,12 +623,12 @@ struct ServicesSettingsView: View {
         if status.pending {
             VStack(alignment: .leading, spacing: 16) {
                 detailLead(descriptor, status: status)
-                inventoryDetail(title: descriptor.name, pending: true)
+                inventoryDetail(descriptor: descriptor, pending: true)
             }
         } else if status.unknown {
             VStack(alignment: .leading, spacing: 16) {
                 detailLead(descriptor, status: status)
-                inventoryDetail(title: descriptor.name, pending: false)
+                inventoryDetail(descriptor: descriptor, pending: false)
             }
         } else if isNotInstalled(descriptor.id) {
             notInstalledDetail(descriptor, status: status)
@@ -1086,7 +1109,7 @@ struct ServicesSettingsView: View {
                                 get: { entry.assessedHealth == "healthy" },
                                 set: { running in Task { await model.setPopoverServiceInstanceRunning(entry, running: running) } }
                             ))
-                            .toggleStyle(SettingsSwitchToggleStyle())
+                            .toggleStyle(SettingsPrototypeToggleStyle())
                             .labelsHidden()
                             .accessibilityLabel(entry.instance.name.value)
                         }
@@ -1302,13 +1325,27 @@ struct ServicesSettingsView: View {
         }
     }
 
-    private func inventoryDetail(title: String, pending: Bool) -> some View {
+    private func inventoryDetail(descriptor: ServiceDescriptor, pending: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(pending ? "Checking \(title) package state…" : "\(title) package state unknown", systemImage: pending ? "arrow.triangle.2.circlepath" : "exclamationmark.triangle")
-                .font(.headline).foregroundStyle(pending ? Color.secondary : Color.orange)
-            Text(pending ? "Showing the selected item while Core refreshes its package observation. No install or removal action is offered until the result is confirmed." : "The service observation does not prove that a package is installed or available. No package action is offered. Use Refresh in the page header to retry.")
-                .font(.subheadline).foregroundStyle(.secondary)
-            if pending { ProgressView().controlSize(.small) }
+            if pending {
+                Text(pendingLine(for: descriptor)).font(.subheadline).foregroundStyle(.secondary)
+                ProgressView().controlSize(.small)
+            } else {
+                Label("\(descriptor.name) package state unknown", systemImage: "exclamationmark.triangle")
+                    .font(.headline).foregroundStyle(Color.orange)
+                Text("The service observation does not prove that a package is installed or available. No package action is offered. Use Refresh in the page header to retry.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func pendingLine(for descriptor: ServiceDescriptor) -> String {
+        switch busyText(for: descriptor.id) {
+        case "Installing…": "Installing \(descriptor.name)… This can take a minute."
+        case "Removing…": "Removing \(descriptor.name)… This can take a minute."
+        case "Starting": "Starting \(descriptor.name)… This can take a moment."
+        case "Stopping": "Stopping \(descriptor.name)… This can take a moment."
+        default: "Checking \(descriptor.name)… This can take a moment."
         }
     }
 

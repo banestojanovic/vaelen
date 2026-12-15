@@ -175,10 +175,10 @@ final class DNSCapabilityTests: XCTestCase {
     }
 
     func testResponderDiscoveryAcceptsVaelenBuildPathDriftButNotUnrelatedExecutable() {
-        let expected = "/Users/example/Code/vaelen/.build/debug/vaelendns"
-        XCTAssertTrue(DNSResponderSupervisor.acceptsExecutablePath("/Users/example/Code/vaelen/.build/out/Products/Debug/vaelendns", expected: expected))
+        let expected = "/Users/banes/Code/apps/vaelen/.build/debug/vaelendns"
+        XCTAssertTrue(DNSResponderSupervisor.acceptsExecutablePath("/Users/banes/Code/apps/vaelen/.build/out/Products/Debug/vaelendns", expected: expected))
         XCTAssertFalse(DNSResponderSupervisor.acceptsExecutablePath("/tmp/vaelendns", expected: expected))
-        XCTAssertFalse(DNSResponderSupervisor.acceptsExecutablePath("/Users/example/Code/vaelen/.build/out/Products/Debug/other", expected: expected))
+        XCTAssertFalse(DNSResponderSupervisor.acceptsExecutablePath("/Users/banes/Code/apps/vaelen/.build/out/Products/Debug/other", expected: expected))
     }
 
     func testRealOwnedResponderAndResolverAreDisabledTogetherOnTemporaryPaths() async throws {

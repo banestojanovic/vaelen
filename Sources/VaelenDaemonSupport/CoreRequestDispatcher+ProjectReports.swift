@@ -97,6 +97,10 @@ extension CoreRequestDispatcher {
     func projectEnvironmentReport(for project: Project, observations: ProjectReportObservations) async throws -> ProjectEnvironmentReport {
         let phpObservations = observations.phpObservations
         let phpPackages = phpObservations.filter { $0.eligibility == .eligible }.compactMap(\.package)
+        let phpMissingExtensions = Dictionary(phpObservations.compactMap { observation -> (String, [String])? in
+            guard let version = observation.version, !observation.missingExtensions.isEmpty else { return nil }
+            return (version, observation.missingExtensions)
+        }, uniquingKeysWith: { _, latest in latest })
         let invalidPHPVersions = phpObservations.filter { $0.eligibility != .eligible }.compactMap(\.version)
         let phpStatuses = observations.phpStatuses
         let routerStatus = observations.router
@@ -119,7 +123,7 @@ extension CoreRequestDispatcher {
                 tls: observations.tls,
                 standardPorts: observations.ports,
                 invalidPHPVersions: invalidPHPVersions,
-                registeredProjects: linkedProjects, runtimeRoutes: runtimeRoutes, pendingTransitions: pendingTransitions
+                registeredProjects: linkedProjects, runtimeRoutes: runtimeRoutes, pendingTransitions: pendingTransitions, phpMissingExtensions: phpMissingExtensions
             )
         }.value
         if let routeRepository, let projectID = project.id?.rawValue, runtimeRoutes != nil, routerStatus.state == .running, routerStatus.health == .healthy, report.observed.php.fpmHealth == "healthy", let resolvedVersion = report.observed.php.resolvedVersion, let desiredSocket = report.observed.php.fpmSocket {
@@ -128,6 +132,7 @@ extension CoreRequestDispatcher {
                 try routeRepository.completeFastCGITargetTransition(id: transition.routeID, projectID: projectID, desiredRoute: transition.desiredRoute)
             }
         }
+        await refreshMissingFolderRouteServing(for: project)
         guard let spec = report.projectSpec, spec.version == 2 else { return report }
         let bindings = spec.services.map { binding -> ProjectServiceBindingObservation in
             return (try? projectServiceBindings.observation(binding, projectID: project.id)) ?? ProjectServiceBindingObservation(binding: binding, packageIdentifier: nil, endpoint: nil, dataDirectory: nil, health: "unavailable", claimed: false)

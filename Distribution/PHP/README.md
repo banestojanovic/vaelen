@@ -54,6 +54,62 @@ contract, so it is the channel Vaelen uses.
 `common` was not adopted because weakening the required extension list to make a
 channel pass would be dishonest: real projects depend on those extensions.
 
+`pdo_sqlite` and `sqlite3` are not install requirements: no published channel
+carries the full contract plus `pdo_sqlite` (`bulk` has `sqlite3` only, and
+`common` lacks `intl`, `mysqli` and `sodium`), and requiring them made every
+fresh install fail validation. They are reported per site instead: a site whose
+resolved PHP lacks them carries a `PHP_MISSING_EXTENSIONS` diagnostic, because
+SQLite-backed Laravel apps fail with "could not find driver" without
+`pdo_sqlite`.
+
+### Vaelen-built PHP packages (8.4 and 8.5)
+
+The catalog pins for the newest 8.4 and 8.5 patches are Vaelen-built packages,
+published as GitHub Release assets. `Scripts/build-vaelen-php-packages.sh <version>`
+builds them with the bundled static-php-cli `spc` tool (the same build path the
+Xdebug runtime builder uses): php.net source for the exact version, CLI and FPM
+SAPIs, static extensions covering the required list plus `pdo_sqlite` and
+`sqlite3`. The script validates the binaries the way the refresh script does
+(architecture, version, extensions, FPM socket bind) and writes the archives
+into the provider cache layout (`.build/php-provider/v3/bulk/<version>/`), so a
+catalog refresh reuses them and pins their SHA-256 digests exactly as it pins
+provider archives. The build is arm64-only (`macos-aarch64`); there are no
+x86_64 archives.
+
+Stage a release folder, verify every archive against the pins in
+`php-catalog.json`, and add `SHA256SUMS` plus the bundled license notices:
+
+```bash
+for version in 8.4.28 8.5.13; do
+  dest=".build/php-release/php-$version"
+  mkdir -p "$dest"
+  cp ".build/php-provider/v3/bulk/$version"/php-$version-*-macos-aarch64.tar.gz "$dest/"
+  for license in Sources/VaelenCore/Resources/PHPBundledRuntime/license/*_LICENSE.txt; do
+    cp "$license" "$dest/license-$(basename "$license")"
+  done
+  (cd "$dest" && shasum -a 256 php-$version-*-macos-aarch64.tar.gz > SHA256SUMS)
+done
+```
+
+The catalog entries for these versions point at
+`https://github.com/banestojanovic/vaelen/releases/download/php-<version>/<filename>`
+with the same pinned digests. Until the releases exist, installs of those pins
+without a seeded downloads cache or the bundled runtime fail closed at the
+digest check instead of installing different bytes. Publish the assets (this
+repo is `banestojanovic/vaelen`; adjust the repo flag if it changes):
+
+```bash
+gh release create php-8.4.28 --repo banestojanovic/vaelen --title "PHP 8.4.28 (Vaelen build)" --notes "Static PHP 8.4.28 CLI/FPM for macOS arm64 with pdo_sqlite and sqlite3. Verify with SHA256SUMS."
+gh release upload php-8.4.28 --repo banestojanovic/vaelen .build/php-release/php-8.4.28/*
+
+gh release create php-8.5.13 --repo banestojanovic/vaelen --title "PHP 8.5.13 (Vaelen build)" --notes "Static PHP 8.5.13 CLI/FPM for macOS arm64 with pdo_sqlite and sqlite3. Verify with SHA256SUMS."
+gh release upload php-8.5.13 --repo banestojanovic/vaelen .build/php-release/php-8.5.13/*
+```
+
+If a catalog refresh ever re-pins these versions from the provider feed, point
+the two entries back at the GitHub release URLs above (same digests) before
+committing.
+
 ### Why not Homebrew bottles
 
 A Homebrew `php` bottle links against ~21 other Homebrew formulae (openssl@3,

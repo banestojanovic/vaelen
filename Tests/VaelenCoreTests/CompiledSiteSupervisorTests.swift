@@ -375,23 +375,18 @@ final class CompiledSiteSupervisorTests: XCTestCase {
     }
 
     func testHTTPReadyReflectsStatusCodes() async throws {
+        let port = try XCTUnwrap(VaelenLoopbackPort.freePort())
+        XCTAssertFalse(CompiledSiteSupervisor.httpReady(port: port, path: "/up"))
         let listener = socket(AF_INET, SOCK_STREAM, 0)
-        XCTAssertGreaterThanOrEqual(listener, 0)
-        var acceptTimeout = timeval(tv_sec: 5, tv_usec: 0)
-        setsockopt(listener, SOL_SOCKET, SO_RCVTIMEO, &acceptTimeout, socklen_t(MemoryLayout<timeval>.size))
+        defer { close(listener) }
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = 0
+        address.sin_port = in_port_t(UInt16(port).bigEndian)
         address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
-        try XCTSkipUnless(bound == 0, "Loopback bind unavailable")
-        var boundAddress = sockaddr_in()
-        var boundLength = socklen_t(MemoryLayout<sockaddr_in>.size)
-        XCTAssertEqual(withUnsafeMutablePointer(to: &boundAddress) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &boundLength) } }, 0)
-        let port = Int(UInt16(bigEndian: boundAddress.sin_port))
+        XCTAssertEqual(withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }, 0)
         XCTAssertEqual(listen(listener, 1), 0)
-        let server = Thread {
+        let task = Task.detached {
             let client = accept(listener, nil, nil)
             guard client >= 0 else { return }
             defer { close(client) }
@@ -400,10 +395,8 @@ final class CompiledSiteSupervisorTests: XCTestCase {
             let response = "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok"
             _ = response.withCString { Darwin.send(client, $0, strlen($0), 0) }
         }
-        server.start()
         XCTAssertTrue(CompiledSiteSupervisor.httpReady(port: port, path: "/up"))
-        close(listener)
-        XCTAssertFalse(CompiledSiteSupervisor.httpReady(port: port, path: "/up"))
+        _ = await task.value
     }
 
     func testSiteSurvivesStdoutWritesAfterLaunch() async throws {

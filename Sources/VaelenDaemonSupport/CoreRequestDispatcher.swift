@@ -142,6 +142,7 @@ public actor CoreRequestDispatcher {
     var restorationStarted = false
     var restorationTask: Task<Void, Never>?
     var routeIntents: [RouteID: RouteIntent]
+    var routesExcludedForMissingFolders: Set<RouteID> = []
     var parkRouteMonitorTask: Task<Void, Never>?
     var shutdownBegun = false
     var parentExitRequested = false
@@ -325,10 +326,17 @@ public actor CoreRequestDispatcher {
                         if !valkey.packageInstalled() { _ = try await installValkey(valkey) }
                         try valkey.create(id: id, port: params.port ?? (try serviceInstances?.instance(id))?.endpoint.portNumbers.first ?? ValkeyServiceModule.availableLoopbackPort())
                     case .status: break
-                    case .start: try valkey.start(id: id)
-                    case .stop: try valkey.stop(id: id)
+                    case .start:
+                        try valkey.start(id: id)
+                        try serviceIntents.set("valkey:\(name.value)", enabled: true)
+                        try serviceIntents.clearFailure("valkey:\(name.value)")
+                    case .stop:
+                        try valkey.stop(id: id)
+                        try serviceIntents.set("valkey:\(name.value)", enabled: false)
                     case .remove:
                         try valkey.remove(id: id)
+                        try serviceIntents.set("valkey:\(name.value)", enabled: false)
+                        try serviceIntents.clearFailure("valkey:\(name.value)")
                         return (.init(id: request.id, result: .serviceInstanceLifecycle(.init(instance: nil, health: "removed", pid: nil))), true)
                     }
                     let observed = try valkey.status(id: id)
@@ -341,10 +349,17 @@ public actor CoreRequestDispatcher {
                     if !postgresql.packageInstalled() { _ = try await installPostgreSQL(postgresql) }
                     try postgresql.create(id: id, port: params.port ?? PostgreSQLServiceModule.availableLoopbackPort())
                 case .status: break
-                case .start: try postgresql.start(id: id)
-                case .stop: try postgresql.stop(id: id)
+                case .start:
+                    try postgresql.start(id: id)
+                    try serviceIntents.set("postgresql:\(name.value)", enabled: true)
+                    try serviceIntents.clearFailure("postgresql:\(name.value)")
+                case .stop:
+                    try postgresql.stop(id: id)
+                    try serviceIntents.set("postgresql:\(name.value)", enabled: false)
                 case .remove:
                     try postgresql.remove(id: id)
+                    try serviceIntents.set("postgresql:\(name.value)", enabled: false)
+                    try serviceIntents.clearFailure("postgresql:\(name.value)")
                     return (.init(id: request.id, result: .serviceInstanceLifecycle(.init(instance: nil, health: "removed", pid: nil))), true)
                 }
                 let observed = try postgresql.status(id: id)
@@ -390,22 +405,16 @@ public actor CoreRequestDispatcher {
                     await compiledSites?.unlink(projectID: projectID)
                     if let name = params.name { try await registry.unlink(name: name) }
                     else { try await registry.unlink(path: params.path ?? params.workingDirectory, workingDirectory: params.workingDirectory) }
-                    if let projectID = linkedBeforeUnlink?.id?.rawValue, let routeRepository {
-                        try routeRepository.disassociateProject(projectID: projectID)
-                        for (routeID, intent) in Array(routeIntents) where intent.projectID == projectID {
-                            routeIntents[routeID] = RouteIntent(route: intent.route, projectPath: intent.projectPath)
-                        }
+                    if let linked = linkedBeforeUnlink, let projectID = linked.id?.rawValue {
+                        try await removeRoutes(forProjectID: projectID, projectPath: linked.rootPath.string)
                     }
                     logger.info("Project unlinked")
                     return (.init(id: request.id, result: .projectMutation(.init(project: nil, created: false))), true)
                 }
                 if let name = params.name { try await registry.unlink(name: name) }
                 else { try await registry.unlink(path: params.path ?? params.workingDirectory, workingDirectory: params.workingDirectory) }
-                if let projectID = linkedBeforeUnlink?.id?.rawValue, let routeRepository {
-                    try routeRepository.disassociateProject(projectID: projectID)
-                    for (routeID, intent) in Array(routeIntents) where intent.projectID == projectID {
-                        routeIntents[routeID] = RouteIntent(route: intent.route, projectPath: intent.projectPath)
-                    }
+                if let linked = linkedBeforeUnlink, let projectID = linked.id?.rawValue {
+                    try await removeRoutes(forProjectID: projectID, projectPath: linked.rootPath.string)
                 }
                 logger.info("Project unlinked")
                 return (.init(id: request.id, result: .projectMutation(.init(project: nil, created: false))), true)
@@ -658,6 +667,8 @@ public actor CoreRequestDispatcher {
                 if !dependencies.isEmpty { throw IPCErrorPayload(code: .invalidRequest, message: "PHP \(params.version) is required by linked project(s): \(dependencies.joined(separator: ", ")). Clear those project overrides first.") }
                 try await withPHPPackageOperation { try await Task.detached { try module.remove(requestedVersion: params.version) }.value }
                 try serviceIntents.set("php:\(params.version)", enabled: false)
+                let socketIssues = await reresolvePHPSockets()
+                if !socketIssues.isEmpty { logger.warning("PHP socket re-resolution after removing \(params.version, privacy: .public) reported: \(socketIssues.joined(separator: "; "), privacy: .public)") }
                 return (.init(id: request.id, result: .phpVersions(.init(available: (try? module.availableVersions()) ?? [], installed: module.installedVersions().map(PHPPackageWire.init), default: module.defaultVersion()))), true)
             case .phpOperation:
                 let module = try phpModule(); return (.init(id: request.id, result: .phpOperation(.init(operation: module.operationState()))), true)
@@ -869,7 +880,7 @@ public actor CoreRequestDispatcher {
             case .routingStatus:
                 return (.init(id: request.id, result: .routingStatus(.init(router: await router.status()))), true)
             case .routingStart:
-                try serviceIntents.set("caddy", enabled: true); try await router.start(); try await router.reconcile(routes: routeIntents.values.map(\.route)); _ = try await completeProxyDeletionsIfConverged(); return (.init(id: request.id, result: .routingStatus(.init(router: await router.status()))), true)
+                try serviceIntents.set("caddy", enabled: true); try await router.start(); try await router.reconcile(routes: servedRoutes); _ = try await completeProxyDeletionsIfConverged(); return (.init(id: request.id, result: .routingStatus(.init(router: await router.status()))), true)
             case .routingStop:
                 try serviceIntents.set("caddy", enabled: false); try await router.stop(); return (.init(id: request.id, result: .routingStatus(.init(router: await router.status()))), true)
             case .routeList:
@@ -915,7 +926,7 @@ public actor CoreRequestDispatcher {
                     throw IPCErrorPayload(code: .invalidRequest, message: "Hostname \(validated.hostname) is already owned by route \(conflict.route.id); no route was changed.")
                 }
                 try repository.upsert(normalized); routeIntents[validated.id] = normalized
-                if (await router.status()).state == .running { try await router.reconcile(routes: routeIntents.values.map(\.route)) }
+                if (await router.status()).state == .running { try await router.reconcile(routes: servedRoutes) }
                 return (.init(id: request.id, result: .routeMutation(normalized)), true)
             case .routeRemove:
                 guard let repository = routeRepository else { throw IPCErrorPayload(code: .internalError, message: "Route persistence is unavailable.") }
@@ -925,7 +936,7 @@ public actor CoreRequestDispatcher {
                     throw IPCErrorPayload(code: .invalidRequest, message: "Route \(params.id) is explicitly owned by a local proxy; remove it with ‘val proxy remove <hostname>’.")
                 }
                 try repository.remove(id: params.id); routeIntents.removeValue(forKey: params.id)
-                if (await router.status()).state == .running { try await router.reconcile(routes: routeIntents.values.map(\.route)) }
+                if (await router.status()).state == .running { try await router.reconcile(routes: servedRoutes) }
                 return (.init(id: request.id, result: .routeList(.init(routes: routeIntents.values.sorted { $0.route.hostname < $1.route.hostname }))), true)
             case .routeProjectAssociationAttach:
                 guard let repository = routeRepository else { throw IPCErrorPayload(code: .internalError, message: "Route persistence is unavailable.") }
@@ -1085,7 +1096,7 @@ public actor CoreRequestDispatcher {
         }
         do {
             guard (await router.status()).state == .running, (await router.status()).health == .healthy else { throw RouterError.notRunning }
-            try await router.reconcile(routes: routeIntents.values.map(\.route))
+            try await router.reconcile(routes: servedRoutes)
             let verifiedReport = try await projectEnvironmentReport(for: project)
             guard let verified = verifiedReport.routeTargets.first(where: { $0.routeID == routeID }), verified.disposition == .satisfied else {
                 return .init(observation: verifiedReport.routeTargets.first(where: { $0.routeID == routeID }) ?? observation, state: .pending)

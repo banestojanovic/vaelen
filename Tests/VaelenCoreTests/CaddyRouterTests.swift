@@ -3,13 +3,6 @@ import Darwin
 @testable import VaelenCore
 
 final class CaddyRouterTests: XCTestCase {
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires a real Caddy package and process; skipped on CI")
-        }
-    }
-
     func testOfficialCaddyForwardsLocalHTTPProxyPathQueryAndErrorStatus() async throws {
         let root = URL(fileURLWithPath: "/private/var/tmp/vaelen-proxy-caddy-\(UUID().uuidString)", isDirectory: true)
         let layout = VaelenFilesystemLayout(rootURL: root)
@@ -301,7 +294,7 @@ final class CaddyRouterTests: XCTestCase {
     func testOfficialCaddyReachesSyncproofLaravelFrontController() async throws {
         let packageMetadata = VaelenFilesystemLayout().phpPackagesDirectoryURL.appendingPathComponent("8.4.23/.vaelen-package.json")
         guard let installedPackage = try? JSONDecoder().decode(PHPPackage.self, from: Data(contentsOf: packageMetadata)) else { throw XCTSkip("M2 PHP-FPM package is not installed") }
-        let project = URL(fileURLWithPath: "/Users/example/Code/syncproof", isDirectory: true)
+        let project = URL(fileURLWithPath: "/Users/banes/Code/syncproof", isDirectory: true)
         guard FileManager.default.fileExists(atPath: project.appendingPathComponent("public/index.php").path) else {
             throw XCTSkip("syncproof project is not available")
         }

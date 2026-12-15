@@ -42,12 +42,6 @@ private actor AdoptionStatusPausingRouter: Router {
 }
 
 final class ProjectAdoptionApplyTests: XCTestCase {
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged DNS, TLS, and standard-ports helpers; skipped on CI")
-        }
-    }
     func testRouteCreationChoiceRejectsExistingHostWithoutMutation() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("adoption-create-conflict-\(UUID().uuidString)", isDirectory: true)
         let projectRoot = root.appendingPathComponent("project", isDirectory: true)

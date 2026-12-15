@@ -323,9 +323,6 @@ final class PHPUpdateLifecycleTests: XCTestCase {
     /// A snapshot that outlived its lifetime is rejected instead of serving
     /// stale observations.
     func testStaleObservationSnapshotIsRejected() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged DNS, TLS, and standard-ports helpers; skipped on CI")
-        }
         XCTAssertTrue(ProjectObservationSnapshotFreshness.isFresh(createdAt: Date(), now: Date()))
         XCTAssertFalse(ProjectObservationSnapshotFreshness.isFresh(
             createdAt: Date().addingTimeInterval(-31), now: Date()),
