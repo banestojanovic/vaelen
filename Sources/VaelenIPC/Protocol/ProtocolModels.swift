@@ -621,6 +621,10 @@ public struct PHPSettingsValues: Codable, Equatable, Sendable {
         xdebugClientPort = try container.decodeIfPresent(Int.self, forKey: .xdebugClientPort) ?? 9003
     }
 }
+
+extension PHPSettingsValues {
+    public static let xdebugClientPortFormat = IntegerFormatStyle<Int>.number.grouping(.never)
+}
 public struct PHPVersionConfiguration: Codable, Equatable, Sendable {
     public let version: String
     public let settings: PHPSettingsValues

@@ -37,6 +37,29 @@ final class PostgreSQLServiceLifecycleTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: record.dataDirectory))
     }
 
+    func testPostgresRoleExistsAfterStart() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let module = fixture.module()
+        let id = try fixture.id("roles")
+        let record = try module.create(id: id, port: fixture.freePort())
+        try module.start(id: id)
+        defer { try? module.stop(id: id) }
+        let port = record.endpoint.portNumbers.first
+        let psql = fixture.packageRoot.appendingPathComponent("bin/psql")
+        let process = Process()
+        process.executableURL = psql
+        process.arguments = ["-h", "127.0.0.1", "-p", String(port), "-U", "postgres", "-d", "postgres", "-t", "-A", "-c", "SELECT current_user"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = Pipe()
+        try process.run()
+        process.waitUntilExit()
+        let text = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        XCTAssertEqual(process.terminationStatus, 0, text)
+        XCTAssertEqual(text.trimmingCharacters(in: .whitespacesAndNewlines), "postgres")
+    }
+
     func testPackageInstalledReflectsExecutablePackagePresence() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("pg-package-check-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

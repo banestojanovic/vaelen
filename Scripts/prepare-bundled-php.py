@@ -106,7 +106,6 @@ def verified_archive(cache, artifact, expected_size, offline):
     require(not offline, "Pinned archive is not cached; rerun without --offline: " + artifact["file"])
     print("Preparing bundled PHP: downloading pinned " + artifact["file"], flush=True)
     opener = urllib.request.build_opener(HTTPSRedirectsOnly())
-    opener.addheaders = [("User-Agent", "Vaelen-prepare-bundled-php")]
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".download-", delete=False) as target:

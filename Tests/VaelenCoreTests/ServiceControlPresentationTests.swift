@@ -132,4 +132,13 @@ final class ServiceControlPresentationTests: XCTestCase {
         XCTAssertFalse(view.canDisable)
         XCTAssertFalse(view.detail?.contains("saved off") == true)
     }
+
+    func testBusyTextMapsOperationVerbsForTheMatchingService() {
+        XCTAssertEqual(ServiceControlPresentation.busyText(operation: "Installing Meilisearch…", serviceID: "meilisearch"), "Installing…")
+        XCTAssertEqual(ServiceControlPresentation.busyText(operation: "Removing Meilisearch package…", serviceID: "meilisearch"), "Removing…")
+        XCTAssertEqual(ServiceControlPresentation.busyText(operation: "Starting Meilisearch…", serviceID: "meilisearch"), "Starting")
+        XCTAssertEqual(ServiceControlPresentation.busyText(operation: "Stopping MySQL…", serviceID: "mysql"), "Stopping")
+        XCTAssertNil(ServiceControlPresentation.busyText(operation: "Installing Meilisearch…", serviceID: "mysql"))
+        XCTAssertNil(ServiceControlPresentation.busyText(operation: nil, serviceID: "meilisearch"))
+    }
 }

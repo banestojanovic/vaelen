@@ -54,6 +54,33 @@ final class ProjectEnvironmentTests: XCTestCase {
         try Data("MAIL_MAILER=\(mailer)\nMAIL_HOST=\(host)\nMAIL_PORT=\(port)\nMAIL_PASSWORD=\(password)\n".utf8).write(to: root.appendingPathComponent(".env"))
     }
 
+    func testMissingPHPExtensionsAreReportedOnTheSite() throws {
+        let root = try temporaryDirectory()
+        let package = PHPPackage(version: "8.4.24", architecture: "arm64", packagePath: root.path, cliPath: root.appendingPathComponent("php").path, fpmPath: root.appendingPathComponent("php-fpm").path, source: "test", cliSHA256: "0", fpmSHA256: "0", installedAt: Date(timeIntervalSince1970: 0))
+        let report = ProjectEnvironmentInspector().inspect(
+            project: project(at: root),
+            routes: [],
+            phpPackages: [package],
+            phpStatuses: [],
+            phpDefault: "8.4.24",
+            mysql: MySQLStatus(state: .stopped, health: "stopped", installedVersion: nil, selectedVersion: nil, pid: nil, port: 3306, socket: "", datadir: "", executablePath: ""),
+            mailpit: MailpitStatus(state: .stopped, health: "stopped", installedVersion: nil, pid: nil, smtpPort: 1025, httpPort: 8025, database: "", uiEndpoint: "", executablePath: ""),
+            router: RouterStatus(provider: "test", state: .stopped, health: .unknown, routeCount: 0),
+            dns: DNSStatus(state: .installed, ownership: .vaelen, health: "healthy"),
+            tls: TLSStatus(state: .absent),
+            standardPorts: StandardPortsStatus(state: .absent),
+            phpMissingExtensions: ["8.4.24": ["pdo_sqlite", "sqlite3"]]
+        )
+        XCTAssertEqual(report.observed.php.missingExtensions, ["pdo_sqlite", "sqlite3"])
+        let diagnostic = report.diagnostics.first { $0.code == "PHP_MISSING_EXTENSIONS" }
+        XCTAssertNotNil(diagnostic)
+        XCTAssertTrue(diagnostic?.message.contains("pdo_sqlite") ?? false)
+        XCTAssertTrue(diagnostic?.message.contains("sqlite3") ?? false)
+        XCTAssertTrue(PHPPackageProvider.diagnosedExtensions.contains("pdo_sqlite"))
+        XCTAssertTrue(PHPPackageProvider.diagnosedExtensions.contains("sqlite3"))
+        XCTAssertFalse(PHPPackageProvider.requiredExtensions.contains("pdo_sqlite"))
+    }
+
     func testValidLaravelEnvironmentIsObservedWithoutReturningSecrets() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

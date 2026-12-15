@@ -126,7 +126,7 @@ public enum LocalTLSNamespace {
         let isWildcard = value.hasPrefix("*.")
         let exactName = isWildcard ? String(value.dropFirst(2)) : value
         guard !exactName.contains("*"), !exactName.isEmpty, exactName.count <= 253,
-              exactName.hasSuffix(".test"), !exactName.contains(".."),
+              exactName.hasSuffix(".test") || exactName.hasSuffix(".local"), !exactName.contains(".."),
               exactName.split(separator: ".").allSatisfy({ !$0.isEmpty && $0.count <= 63 && $0.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" } }) else {
             throw TLSError.unsupportedHostname(hostname)
         }

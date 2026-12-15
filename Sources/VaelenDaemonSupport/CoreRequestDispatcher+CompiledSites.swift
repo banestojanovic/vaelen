@@ -330,11 +330,11 @@ extension CoreRequestDispatcher {
         return audit
     }
 
-    func ensureGovulncheck() async throws -> URL {
+    func ensureGovulncheck(projectRoot: URL) async throws -> URL {
         guard let go else { throw IPCErrorPayload(code: .internalError, message: "Vaelen's Go toolchain is unavailable in this Core.") }
         let checker = go.govulncheckExecutableURL
         if FileManager.default.isExecutableFile(atPath: checker.path) { return checker }
-        guard let goVersion = go.defaultVersion(), FileManager.default.isExecutableFile(atPath: go.goExecutableURL(goVersion).path) else {
+        guard let goVersion = go.preferredInstalledVersion(at: projectRoot) else {
             throw IPCErrorPayload(code: .invalidRequest, message: "Install the Go toolchain in Settings › Go, then retry.")
         }
         let version = goVersion
@@ -433,6 +433,7 @@ extension CoreRequestDispatcher {
             appPort = freeLocalPort()
         }
         environment["SERVER_HOST"] = "127.0.0.1"
+        environment["PORT"] = String(appPort)
         environment["SERVER_PORT"] = String(appPort)
         environment["APP_URL"] = "http://127.0.0.1:\(appPort)"
         var profilerPort = freeLocalPort()
@@ -565,7 +566,7 @@ extension CoreRequestDispatcher {
             guard FileManager.default.fileExists(atPath: root.appendingPathComponent("go.mod").path) else {
                 return .init(compiledSite: snapshot, detail: "No go.mod to check.", advisories: [])
             }
-            let checker = try await ensureGovulncheck()
+            let checker = try await ensureGovulncheck(projectRoot: root)
             let version = go.resolvedVersion(at: root) ?? go.defaultVersion() ?? ""
             let result = await captureToolOutput(executable: checker, arguments: ["-json", "./..."], environment: go.environment(for: version), workingDirectory: root, timeout: 600)
             guard result.exitCode == 0 || result.exitCode == 3 else {
@@ -636,7 +637,7 @@ extension CoreRequestDispatcher {
         try repository.upsert(intent)
         routeIntents[route.id] = intent
         if (await router.status()).state == .running {
-            try await router.reconcile(routes: routeIntents.values.map(\.route))
+            try await router.reconcile(routes: servedRoutes)
         }
         if let compiledSites, let refreshed = await compiledSites.snapshot(projectID: projectID, name: project.name, path: project.rootPath.string, kind: assigned.kind, port: assigned.port).activePort, refreshed != activePort,
            case .http(let host, _) = route.target, let corrected = try? Route(id: route.id, hostname: route.hostname, target: .http(host: host, port: refreshed), tls: route.tls, compileErrorBody: route.compileErrorBody).validated() {
@@ -644,7 +645,7 @@ extension CoreRequestDispatcher {
             try repository.upsert(correctedIntent)
             routeIntents[corrected.id] = correctedIntent
             if (await router.status()).state == .running {
-                try? await router.reconcile(routes: routeIntents.values.map(\.route))
+                try? await router.reconcile(routes: servedRoutes)
             }
             return .init(compiledSite: snapshot, route: corrected)
         }

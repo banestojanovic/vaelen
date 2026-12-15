@@ -147,7 +147,7 @@
     {
       "schemaVersion": 1,
       "module": "php",
-      "phpVersion": "8.2.33",
+      "phpVersion": "8.2.36",
       "platform": "macos",
       "architecture": "arm64",
       "release": {
@@ -194,26 +194,26 @@
         "digestPinnedByReview": true
       },
       "verifiedArtifactSizes": {
-        "cli": 35944678,
-        "fpm": 35969268
+        "cli": 36290961,
+        "fpm": 36315475
       },
       "artifacts": {
         "cli": {
-          "file": "php-8.2.33-cli-macos-aarch64.tar.gz",
-          "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.2.33-cli-macos-aarch64.tar.gz",
-          "sha256": "aaa626d123301a60a97c933202f8f9873e5f877f5c42218bdaca57bac963ae87"
+          "file": "php-8.2.36-cli-macos-aarch64.tar.gz",
+          "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.2.36-cli-macos-aarch64.tar.gz",
+          "sha256": "8a90fbd59df30499692a85edc6802dd1f471886bca0dffde9f013b5298d38a02"
         },
         "fpm": {
-          "file": "php-8.2.33-fpm-macos-aarch64.tar.gz",
-          "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.2.33-fpm-macos-aarch64.tar.gz",
-          "sha256": "2cb3e922543e4ddaf43896660e25835495a0b47c2b3ba8835ff09c6d316553b0"
+          "file": "php-8.2.36-fpm-macos-aarch64.tar.gz",
+          "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.2.36-fpm-macos-aarch64.tar.gz",
+          "sha256": "8b9a6d048ea0b326edc510be565f6cf945ebe7017c84bd1ecd0649a240178a94"
         }
       }
     },
     {
       "schemaVersion": 1,
       "module": "php",
-      "phpVersion": "8.3.33",
+      "phpVersion": "8.3.37",
       "platform": "macos",
       "architecture": "arm64",
       "release": {
@@ -260,31 +260,31 @@
         "digestPinnedByReview": true
       },
       "verifiedArtifactSizes": {
-        "cli": 36054988,
-        "fpm": 36083522
+        "cli": 36409941,
+        "fpm": 36440242
       },
       "artifacts": {
         "cli": {
-          "file": "php-8.3.33-cli-macos-aarch64.tar.gz",
-          "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.3.33-cli-macos-aarch64.tar.gz",
-          "sha256": "7e02ce094d2e49afa0239e499b783e094c4694b025935eb6f07dd481bbe20f97"
+          "file": "php-8.3.37-cli-macos-aarch64.tar.gz",
+          "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.3.37-cli-macos-aarch64.tar.gz",
+          "sha256": "aebd05bbd01d4627ee6e9dcd1adf4ebeed6ac947d85ee194ec188e5e52300ee2"
         },
         "fpm": {
-          "file": "php-8.3.33-fpm-macos-aarch64.tar.gz",
-          "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.3.33-fpm-macos-aarch64.tar.gz",
-          "sha256": "d736727a995c911cba106412cf10d71d09b1bf32e1a1c332a839ff5edbb3d7a1"
+          "file": "php-8.3.37-fpm-macos-aarch64.tar.gz",
+          "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.3.37-fpm-macos-aarch64.tar.gz",
+          "sha256": "d8e576ff9f83ea3080c6eb3b169956b5b8f6a357443fc14613500b6e1a84bf26"
         }
       }
     },
     {
       "schemaVersion": 1,
       "module": "php",
-      "phpVersion": "8.4.24",
+      "phpVersion": "8.4.28",
       "platform": "macos",
       "architecture": "arm64",
       "release": {
-        "tag": "bulk",
-        "url": "https://dl.static-php.dev/v3/php-bin/bulk"
+        "tag": "php-8.4.28",
+        "url": "https://github.com/banestojanovic/vaelen/releases/download/php-8.4.28"
       },
       "build": {
         "mechanism": "static-php-cli-prepared-package",
@@ -326,31 +326,31 @@
         "digestPinnedByReview": true
       },
       "verifiedArtifactSizes": {
-        "cli": 36705175,
-        "fpm": 36729574
+        "cli": 26861620,
+        "fpm": 26886928
       },
       "artifacts": {
         "cli": {
-          "file": "php-8.4.24-cli-macos-aarch64.tar.gz",
-          "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.4.24-cli-macos-aarch64.tar.gz",
-          "sha256": "c432df49006b1e3fdda49ba4f63bc4d7d9942fcec4a3b34352b130d0bb79c5ed"
+          "file": "php-8.4.28-cli-macos-aarch64.tar.gz",
+          "url": "https://github.com/banestojanovic/vaelen/releases/download/php-8.4.28/php-8.4.28-cli-macos-aarch64.tar.gz",
+          "sha256": "4c3c0eda1a814d97ff144236f093a081a503721c95d44a86d82fc7c3b8ea8f20"
         },
         "fpm": {
-          "file": "php-8.4.24-fpm-macos-aarch64.tar.gz",
-          "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.4.24-fpm-macos-aarch64.tar.gz",
-          "sha256": "f794d37c8ba0b159d35dd7a3f0aa9e374ef587c0da8f3590f9e5df4accbb076c"
+          "file": "php-8.4.28-fpm-macos-aarch64.tar.gz",
+          "url": "https://github.com/banestojanovic/vaelen/releases/download/php-8.4.28/php-8.4.28-fpm-macos-aarch64.tar.gz",
+          "sha256": "71345e0e0ac35cf1309911a0e34afb937e81766002e8465baeacf6054d7c526f"
         }
       }
     },
     {
       "schemaVersion": 1,
       "module": "php",
-      "phpVersion": "8.5.9",
+      "phpVersion": "8.5.13",
       "platform": "macos",
       "architecture": "arm64",
       "release": {
-        "tag": "bulk",
-        "url": "https://dl.static-php.dev/v3/php-bin/bulk"
+        "tag": "php-8.5.13",
+        "url": "https://github.com/banestojanovic/vaelen/releases/download/php-8.5.13"
       },
       "build": {
         "mechanism": "static-php-cli-prepared-package",
@@ -392,19 +392,19 @@
         "digestPinnedByReview": true
       },
       "verifiedArtifactSizes": {
-        "cli": 38165865,
-        "fpm": 38191049
+        "cli": 27480150,
+        "fpm": 27505723
       },
       "artifacts": {
         "cli": {
-          "file": "php-8.5.9-cli-macos-aarch64.tar.gz",
-          "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.5.9-cli-macos-aarch64.tar.gz",
-          "sha256": "2c6f470f93014dc5bd370756894a73fe753c8186d4ab967d866bed960bd7f59d"
+          "file": "php-8.5.13-cli-macos-aarch64.tar.gz",
+          "url": "https://github.com/banestojanovic/vaelen/releases/download/php-8.5.13/php-8.5.13-cli-macos-aarch64.tar.gz",
+          "sha256": "8ac8da7d0e26b9171e5e2b9453f469a1183d3d80299ab8ff8c1c931ca130656e"
         },
         "fpm": {
-          "file": "php-8.5.9-fpm-macos-aarch64.tar.gz",
-          "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.5.9-fpm-macos-aarch64.tar.gz",
-          "sha256": "62952b24c875b705a31a09abf8a6ac2e8b3a32633abbe572c28bbbbc454183ec"
+          "file": "php-8.5.13-fpm-macos-aarch64.tar.gz",
+          "url": "https://github.com/banestojanovic/vaelen/releases/download/php-8.5.13/php-8.5.13-fpm-macos-aarch64.tar.gz",
+          "sha256": "e6402e0897efe909b782adf3a9afbfa0fdbaa6866f771d6b549de66289bb9af2"
         }
       }
     }

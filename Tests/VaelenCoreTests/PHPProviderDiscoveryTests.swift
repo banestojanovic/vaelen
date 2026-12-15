@@ -21,8 +21,8 @@ final class PHPProviderDiscoveryTests: XCTestCase {
         try super.tearDownWithError()
     }
 
-    func testArtifactRedirectAllowsBothProviderHosts() throws {
-        for host in ["dl.static-php.dev", "static-php-cli.fra1.digitaloceanspaces.com", "dl.static-php.dev:443"] {
+    func testArtifactRedirectAllowsProviderHosts() throws {
+        for host in ["dl.static-php.dev", "files.static-php.dev", "static-php-cli.fra1.digitaloceanspaces.com", "dl.static-php.dev:443", "github.com", "objects.githubusercontent.com"] {
             let destination = root.appendingPathComponent(UUID().uuidString)
             try transferThroughRedirect(to: "https://\(host)/payload", destination: destination)
             XCTAssertEqual(try Data(contentsOf: destination), PHPArtifactRedirectProtocol.payload)

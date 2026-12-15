@@ -9,9 +9,10 @@ extension CoreRequestDispatcher {
         restorationStarted = true
         let intents = serviceIntents
         let php = self.php, mysql = self.mysql, mailpit = self.mailpit
+        let postgresql = self.postgresql, valkey = self.valkey
         let router = self.router, dns = self.dns, ports = self.ports
         let projectServices = self.projectServiceBindings
-        let routes = routeIntents.values.map(\.route)
+        let routes = servedRoutes
         restorationTask = Task.detached { [weak self] in
 
             if let php {
@@ -105,6 +106,27 @@ extension CoreRequestDispatcher {
                 let key = "project-service-inventory"
                 try? intents.setFailure(key, detail: "Project service claims could not be read during startup recovery.")
                 Logger(subsystem: "dev.vaelen.daemon", category: "service-restoration").error("Project service claims could not be read during startup recovery.")
+            }
+            guard !Task.isCancelled else { return }
+            for item in enabled.sorted() where item.hasPrefix("postgresql:") || item.hasPrefix("valkey:") {
+                guard !Task.isCancelled else { return }
+                let nameString = String(item.dropFirst(item.hasPrefix("postgresql:") ? 11 : 7))
+                guard let instanceName = try? ProjectInstanceName(nameString) else { continue }
+                if item.hasPrefix("postgresql:") {
+                    if let postgresql {
+                        await note(item) {
+                            let id = ServiceInstanceID(kind: .postgresql, name: instanceName)
+                            let observed = try postgresql.status(id: id)
+                            if observed.health != "healthy" { try postgresql.start(id: id) }
+                        }
+                    }
+                } else if let valkey {
+                    await note(item) {
+                        let id = ServiceInstanceID(kind: .valkey, name: instanceName)
+                        let observed = try valkey.status(id: id)
+                        if observed.health != "healthy" { try valkey.start(id: id) }
+                    }
+                }
             }
             guard !Task.isCancelled else { return }
             if enabled.contains("caddy") {

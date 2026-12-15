@@ -486,7 +486,7 @@ extension CoreRequestDispatcher {
                     if retryIntent == nil { try repository.createIfHostnameAvailable(intent) }
                     routeIntents[route.id] = intent
                     guard (await router.status()).state == .running else { throw RouterError.notRunning }
-                    try await router.reconcile(routes: routeIntents.values.map(\.route))
+                    try await router.reconcile(routes: servedRoutes)
                     let live = try await router.observedRoutes()
                     guard live.contains(where: { observed in
                         guard case .fastCGI(let observedSocket, let observedRoot) = observed.target,

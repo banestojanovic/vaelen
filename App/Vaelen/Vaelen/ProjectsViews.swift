@@ -127,18 +127,22 @@ struct PopoverSitesView: View {
                             .font(VaelenUI.sectionTitle)
                             .foregroundStyle(VaelenUI.secondaryLabel(for: colorScheme))
                             .padding(.horizontal, VaelenUI.spacing12)
-                        VStack(spacing: 0) {
-                            ForEach(orderedProjects.filter { $0.path != focusedProject.path }, id: \.path) { project in
-                                recentRow(project)
-                                if project.path != orderedProjects.filter({ $0.path != focusedProject.path }).last?.path {
-                                    Rectangle()
-                                        .fill(VaelenUI.separator(for: colorScheme))
-                                        .frame(height: 0.5)
-                                        .padding(.leading, 44)
+                        ScrollView(.vertical) {
+                            VStack(spacing: 0) {
+                                ForEach(orderedProjects.filter { $0.path != focusedProject.path }, id: \.path) { project in
+                                    recentRow(project)
+                                    if project.path != orderedProjects.filter({ $0.path != focusedProject.path }).last?.path {
+                                        Rectangle()
+                                            .fill(VaelenUI.separator(for: colorScheme))
+                                            .frame(height: 0.5)
+                                            .padding(.leading, 44)
+                                    }
                                 }
                             }
                         }
+                        .frame(maxHeight: 9 * 48 + 8 * 0.5)
                         .background(VaelenUI.subtleFill(for: colorScheme), in: RoundedRectangle(cornerRadius: VaelenUI.cardRadius, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: VaelenUI.cardRadius, style: .continuous))
                     }
                 }
             }
@@ -441,7 +445,7 @@ struct ProjectCard: View {
     private var headerAlertMessages: [String] {
         var messages = warnings.map(\.message)
         if project.availability != PathAvailability.available.rawValue {
-            messages.append("Project folder unavailable")
+            messages.append("Folder missing")
         }
         if let routeError = model.configuredRoutesError {
             messages.append(routeError)
@@ -697,7 +701,7 @@ struct ProjectCard: View {
                     .font(.caption).foregroundStyle(.orange)
             }
             if project.availability != PathAvailability.available.rawValue {
-                Label("Project folder unavailable", systemImage: "exclamationmark.triangle.fill")
+                Label("Folder missing", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange)
             }
             if !warnings.isEmpty {

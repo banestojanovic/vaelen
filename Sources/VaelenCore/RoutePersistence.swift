@@ -233,3 +233,51 @@ public final class RouteIntentRepository: @unchecked Sendable {
     }
 
 }
+
+public struct PHPRouteSocketIssue: Equatable, Sendable {
+    public let routeID: RouteID
+    public let hostname: String
+    public let message: String
+
+    public init(routeID: RouteID, hostname: String, message: String) {
+        self.routeID = routeID; self.hostname = hostname; self.message = message
+    }
+}
+
+public struct PHPRouteSocketReresolution: Equatable, Sendable {
+    public let intents: [RouteIntent]
+    public let issues: [PHPRouteSocketIssue]
+
+    public init(intents: [RouteIntent], issues: [PHPRouteSocketIssue]) {
+        self.intents = intents; self.issues = issues
+    }
+}
+
+public enum PHPRouteSocketReresolver {
+    public static func phpVersion(inSocketPath socketPath: String) -> String? {
+        let name = (socketPath as NSString).lastPathComponent
+        guard name.hasPrefix("php-"), name.hasSuffix(".sock") else { return nil }
+        let version = String(name.dropFirst(4).dropLast(5))
+        guard PHPVersion(version) != nil else { return nil }
+        return version
+    }
+
+    public static func reresolve(intents: [RouteIntent], installedVersions: [String], defaultVersion: String?, overrideVersion: (RouteIntent) -> String?, socketPath: (String) -> String?) -> PHPRouteSocketReresolution {
+        let installed = Set(installedVersions)
+        var issues = [PHPRouteSocketIssue]()
+        let resolved = intents.map { intent -> RouteIntent in
+            guard case .fastCGI(let socket, let documentRoot) = intent.route.target,
+                  let currentVersion = phpVersion(inSocketPath: socket) else { return intent }
+            let override = overrideVersion(intent)
+            let effective = override.flatMap { installed.contains($0) ? $0 : nil } ?? defaultVersion.flatMap { installed.contains($0) ? $0 : nil }
+            guard let effective, let desiredSocket = socketPath(effective) else {
+                issues.append(.init(routeID: intent.route.id, hostname: intent.route.hostname, message: "PHP \(currentVersion) is not installed and no installed PHP runtime is available; install PHP before this site can run."))
+                return intent
+            }
+            guard desiredSocket != socket else { return intent }
+            let route = Route(id: intent.route.id, hostname: intent.route.hostname, target: .fastCGI(socketPath: desiredSocket, documentRoot: documentRoot), tls: intent.route.tls, compileErrorBody: intent.route.compileErrorBody)
+            return RouteIntent(route: route, projectID: intent.projectID, projectPath: intent.projectPath)
+        }
+        return .init(intents: resolved, issues: issues)
+    }
+}

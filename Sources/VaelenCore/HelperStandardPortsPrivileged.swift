@@ -56,7 +56,7 @@ public struct HelperPrivilegedDNS: PrivilegedDNSHelper {
                 }
             }
 
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 10) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
                 connection.invalidate()
                 completion.fail(DNSCapabilityError.privilegeUnavailable)
             }

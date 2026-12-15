@@ -97,6 +97,69 @@ public actor VaelenCoreClient {
         return response
     }
 
+    public func connectWithin(_ timeout: Duration) async throws {
+        enum Outcome: Sendable {
+            case connected
+            case failed(CoreClientError)
+            case timedOut
+        }
+        let outcome = await withTaskGroup(of: Outcome.self) { group in
+            group.addTask {
+                do {
+                    try await self.connect()
+                    return .connected
+                } catch let error as CoreClientError {
+                    return .failed(error)
+                } catch {
+                    return .failed(.coreUnavailable)
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return .timedOut
+            }
+            let first = await group.next() ?? .timedOut
+            group.cancelAll()
+            if case .timedOut = first {
+                await self.disconnect()
+            }
+            return first
+        }
+        switch outcome {
+        case .connected:
+            break
+        case .failed(let error):
+            throw error
+        case .timedOut:
+            throw CoreClientError.coreUnavailable
+        }
+    }
+
+    public func shutdownWithin(stopServices: Bool = true, timeout: Duration) async -> CoreShutdownResponse? {
+        enum Outcome: Sendable {
+            case responded(CoreShutdownResponse?)
+            case timedOut
+        }
+        return await withTaskGroup(of: Outcome.self) { group in
+            group.addTask {
+                .responded(try? await self.shutdown(stopServices: stopServices))
+            }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return .timedOut
+            }
+            let first = await group.next() ?? .timedOut
+            group.cancelAll()
+            switch first {
+            case .responded(let response):
+                return response
+            case .timedOut:
+                await self.disconnect()
+                return nil
+            }
+        }
+    }
+
     public func link(path: String?, workingDirectory: String, name: String?) async throws -> ProjectMutationResult {
         let request = IPCRequest(method: .projectLink, params: .link(LinkProjectRequest(path: path, workingDirectory: workingDirectory, name: name)))
         guard case .projectMutation(let result) = try result(from: await send(request)) else { throw CoreClientError.invalidResponse }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "php-bundled-runtime",
-  "phpVersion": "8.5.9",
+  "phpVersion": "8.5.13",
   "verification": {
     "algorithm": "sha256",
     "authenticity": "static-php-cli-prepared-packages",
@@ -10,23 +10,23 @@
   "binaries": {
     "cli": {
       "file": "php",
-      "sha256": "3717aed27579a59e679c561b03487ca155b8cf6074305595e79d48d6134d21c2"
+      "sha256": "35e524457b3416e8706b64418e677bfab74257c18f0f43ef638297cff4ade3fc"
     },
     "fpm": {
       "file": "php-fpm",
-      "sha256": "555b7926e3c2ed82520c4d9d6403bc0ee37adcf5fe90445220f09f8c1ae92cd3"
+      "sha256": "6f82bb85dfee5273f1475f32e887c6441754ed19a54b30759cc15840b6e407a4"
     }
   },
   "notices": "license",
   "manifest": {
     "schemaVersion": 1,
     "module": "php",
-    "phpVersion": "8.5.9",
+    "phpVersion": "8.5.13",
     "platform": "macos",
     "architecture": "arm64",
     "release": {
-      "tag": "bulk",
-      "url": "https://dl.static-php.dev/v3/php-bin/bulk"
+      "tag": "php-8.5.13",
+      "url": "https://github.com/banestojanovic/vaelen/releases/download/php-8.5.13"
     },
     "build": {
       "mechanism": "static-php-cli-prepared-package",
@@ -68,19 +68,19 @@
       "digestPinnedByReview": true
     },
     "verifiedArtifactSizes": {
-      "cli": 38165865,
-      "fpm": 38191049
+      "cli": 38553260,
+      "fpm": 38577063
     },
     "artifacts": {
       "cli": {
-        "file": "php-8.5.9-cli-macos-aarch64.tar.gz",
-        "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.5.9-cli-macos-aarch64.tar.gz",
-        "sha256": "2c6f470f93014dc5bd370756894a73fe753c8186d4ab967d866bed960bd7f59d"
+        "file": "php-8.5.13-cli-macos-aarch64.tar.gz",
+        "url": "https://github.com/banestojanovic/vaelen/releases/download/php-8.5.13/php-8.5.13-cli-macos-aarch64.tar.gz",
+        "sha256": "8ac8da7d0e26b9171e5e2b9453f469a1183d3d80299ab8ff8c1c931ca130656e"
       },
       "fpm": {
-        "file": "php-8.5.9-fpm-macos-aarch64.tar.gz",
-        "url": "https://dl.static-php.dev/v3/php-bin/bulk/php-8.5.9-fpm-macos-aarch64.tar.gz",
-        "sha256": "62952b24c875b705a31a09abf8a6ac2e8b3a32633abbe572c28bbbbc454183ec"
+        "file": "php-8.5.13-fpm-macos-aarch64.tar.gz",
+        "url": "https://github.com/banestojanovic/vaelen/releases/download/php-8.5.13/php-8.5.13-fpm-macos-aarch64.tar.gz",
+        "sha256": "e6402e0897efe909b782adf3a9afbfa0fdbaa6866f771d6b549de66289bb9af2"
       }
     }
   }

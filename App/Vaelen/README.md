@@ -3,7 +3,9 @@
 This directory contains Vaelen's native SwiftUI macOS menu-bar application.
 Build and sign it with the Xcode project and `Vaelen` scheme; the target
 requires macOS 14 or newer and embeds the matching `vaelend` Core. Use
-[`../../README.md`](../../README.md) for build and test commands.
+[`../../README.md`](../../README.md) for build commands, current compatibility
+versions, development install paths, harness boundaries, and the latest test
+result.
 
 The Core embed phase runs `Scripts/prepare-bundled-php` before its Swift build,
 materializing the exact pinned PHP resources on a fresh checkout. Direct package
@@ -21,6 +23,9 @@ Core when IPC is unavailable. On quit it stops only the Core process it
 started; it does not stop a Core owned by another launcher. Project and service
 state remains in Vaelen's per-user support directory across app updates.
 
-An installed signed app update uses `./Scripts/vaelen-dev-update` from the
-repository root; a CLI-only update uses `./Scripts/install-cli.sh`. Both read
-your Apple Developer Team ID from `VAELEN_TEAM_ID`.
+On current `dev`, an installed signed app update uses `./Scripts/vaelen-dev-update`
+from the repository root; a CLI-only update uses `./Scripts/install-cli.sh`.
+These are distinct from the historical golden-checkout-only
+`./Scripts/vaelen-dev clean-install` path. The M12 acceptance record and the
+`v0.0.14-m13-golden` runtime baseline remain historical evidence, not a
+declaration that current `dev` is frozen.

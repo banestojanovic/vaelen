@@ -22,14 +22,14 @@ struct GeneralSettingsView: View {
                                     Button("Open Settings") { openLoginItemsSettings() }
                                         .buttonStyle(SettingsPlainButtonStyle())
                                 }
-                                Toggle("Open at login", isOn: Binding(get: { loginItemOn }, set: { setLoginItemEnabled($0) })).labelsHidden().toggleStyle(SettingsSwitchToggleStyle())
+                                Toggle("Open at login", isOn: Binding(get: { loginItemOn }, set: { setLoginItemEnabled($0) })).labelsHidden().toggleStyle(SettingsPrototypeToggleStyle())
                             }
                         }
                         SettingsRow("Keyboard shortcut", detail: "Opens the menu bar panel from anywhere.") {
                             SettingsFieldPill(minWidth: 64) { Text("⌥⌘V") }
                         }.settingsTopDivider(inset: 12)
                         SettingsRow("Stop services when quitting", detail: "Databases keep their data either way.") {
-                            Toggle("Stop services when quitting", isOn: $stopServicesWhenQuitting).labelsHidden().toggleStyle(SettingsSwitchToggleStyle())
+                            Toggle("Stop services when quitting", isOn: $stopServicesWhenQuitting).labelsHidden().toggleStyle(SettingsPrototypeToggleStyle())
                         }.settingsTopDivider(inset: 12)
                     }
 
@@ -53,7 +53,7 @@ struct GeneralSettingsView: View {
                                 .disabled(true)
                         }
                         SettingsRow("Check for runtime releases", detail: "Shows a notice when PHP, Node, Rust or Go has a newer patch.") {
-                            Toggle("Check for runtime releases", isOn: $checksForRuntimeReleases).labelsHidden().toggleStyle(SettingsSwitchToggleStyle())
+                            Toggle("Check for runtime releases", isOn: $checksForRuntimeReleases).labelsHidden().toggleStyle(SettingsPrototypeToggleStyle())
                         }.settingsTopDivider(inset: 12)
                     }
                 }

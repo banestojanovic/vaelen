@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 LEGACY="/Applications/Vaelen.app"
-TEAM="${VAELEN_TEAM_ID:-}"
+TEAM="TFKZJV643G"
 BUNDLE_ID="dev.vaelen.app"
 TEST_MODE=0
 

@@ -46,13 +46,13 @@ struct AppearanceSettingsView: View {
 
                     SettingsGroup("Dock and menu bar") {
                         SettingsRow("Show in Dock", detail: "Off keeps Vaelen in the menu bar only. Settings and the Workspace still open as windows.") {
-                            Toggle("Show in Dock", isOn: $showInDock).labelsHidden().toggleStyle(SettingsSwitchToggleStyle())
+                            Toggle("Show in Dock", isOn: $showInDock).labelsHidden().toggleStyle(SettingsPrototypeToggleStyle())
                         }
                         SettingsRow("Status badge", detail: "A small mark on the menu bar icon when something needs you, a site is shared, or an update runs.", leading: AnyView(SettingsStatusBadgePreview())) {
-                            Toggle("Status badge", isOn: $statusBadge).labelsHidden().toggleStyle(SettingsSwitchToggleStyle())
+                            Toggle("Status badge", isOn: $statusBadge).labelsHidden().toggleStyle(SettingsPrototypeToggleStyle())
                         }.settingsTopDivider(inset: 52)
                         SettingsRow("Show running sites count", detail: "Adds a number next to the menu bar icon.") {
-                            Toggle("Show running sites count", isOn: $runningCount).labelsHidden().toggleStyle(SettingsSwitchToggleStyle())
+                            Toggle("Show running sites count", isOn: $runningCount).labelsHidden().toggleStyle(SettingsPrototypeToggleStyle())
                         }.settingsTopDivider(inset: 52)
                     }
 
@@ -110,10 +110,10 @@ struct AppearanceSettingsView: View {
 
                     SettingsGroup("Notifications") {
                         SettingsRow("Show a notice when something fails", detail: "Appears under the menu bar icon and never takes focus.") {
-                            Toggle("Failure notice", isOn: $failureNotice).labelsHidden().toggleStyle(SettingsSwitchToggleStyle())
+                            Toggle("Failure notice", isOn: $failureNotice).labelsHidden().toggleStyle(SettingsPrototypeToggleStyle())
                         }
                         SettingsRow("Play a sound") {
-                            Toggle("Play a sound", isOn: $failureSound).labelsHidden().toggleStyle(SettingsSwitchToggleStyle())
+                            Toggle("Play a sound", isOn: $failureSound).labelsHidden().toggleStyle(SettingsPrototypeToggleStyle())
                         }.settingsTopDivider(inset: 52)
                     }
                 }
@@ -124,7 +124,7 @@ struct AppearanceSettingsView: View {
     }
 }
 
-struct SettingsSwitchToggleStyle: ToggleStyle {
+struct SettingsPrototypeToggleStyle: ToggleStyle {
     var width: CGFloat = 32
     var height: CGFloat = 18
     var knob: CGFloat = 14

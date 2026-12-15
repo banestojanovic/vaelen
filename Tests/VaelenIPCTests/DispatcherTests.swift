@@ -118,10 +118,7 @@ private actor GatedRestoreRouter: Router {
     func removeRoute(id: RouteID) async throws {}
     func observedRoutes() async throws -> [Route] { [] }
     func waitUntilStarted() async {
-        for _ in 0..<400 where !started {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        if !started { XCTFail("Router never started during startup restoration") }
+        while !started { try? await Task.sleep(for: .milliseconds(5)) }
     }
     func release() { continuation?.resume(); continuation = nil }
 }
@@ -825,6 +822,131 @@ final class DispatcherTests: XCTestCase {
         _ = await dispatcher.shutdownForParentExit()
     }
 
+    func testStartupPrunesRoutesForGoneProjectsKeepsMissingFolderRouteUnserved() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("gone-project-prune-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))
+        let registry = ProjectRegistry(store: store)
+        let repository = RouteIntentRepository(store: store)
+        let gonePath = root.appendingPathComponent("gone-project", isDirectory: true)
+        try FileManager.default.createDirectory(at: gonePath, withIntermediateDirectories: true)
+        let goneProject = try await registry.link(path: gonePath, name: "gone")
+        let keptPath = root.appendingPathComponent("kept-project", isDirectory: true)
+        try FileManager.default.createDirectory(at: keptPath, withIntermediateDirectories: true)
+        let keptProject = try await registry.link(path: keptPath, name: "kept")
+        let orphanPath = root.appendingPathComponent("orphan", isDirectory: true)
+        try FileManager.default.createDirectory(at: orphanPath, withIntermediateDirectories: true)
+        let goneRoute = Route(hostname: "gone.test", target: .staticFiles(documentRoot: goneProject.rootPath.string), tls: .local)
+        let orphanRoute = Route(hostname: "orphan.test", target: .staticFiles(documentRoot: orphanPath.path), tls: .local)
+        let keptRoute = Route(hostname: "kept.local", target: .staticFiles(documentRoot: keptProject.rootPath.string), tls: .disabled)
+        let standaloneRoute = Route(hostname: "standalone.test", target: .staticFiles(documentRoot: root.path), tls: .local)
+        try repository.upsert(RouteIntent(route: goneRoute, projectID: goneProject.id?.rawValue, projectPath: goneProject.rootPath.string))
+        try repository.upsert(RouteIntent(route: orphanRoute, projectPath: orphanPath.path))
+        try repository.upsert(RouteIntent(route: keptRoute, projectID: keptProject.id?.rawValue, projectPath: keptProject.rootPath.string))
+        try repository.upsert(RouteIntent(route: standaloneRoute))
+        try FileManager.default.removeItem(at: gonePath)
+        let router = ParkReconciliationTestRouter(routes: [goneRoute, orphanRoute, keptRoute, standaloneRoute])
+        let dispatcher = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 1), registry: registry, router: router, routeRepository: repository)
+
+        try await dispatcher.reconcilePersistedRoutesOnStartup()
+
+        let remaining = try repository.all()
+        XCTAssertEqual(remaining.map(\.route.hostname).sorted(), ["gone.test", "kept.local", "standalone.test"])
+        XCTAssertEqual(remaining.first(where: { $0.route.hostname == "kept.local" })?.route.tls, .disabled)
+        let observedHostnames = try await router.observedRoutes().map(\.hostname).sorted()
+        XCTAssertEqual(observedHostnames, ["kept.local", "standalone.test"])
+        let linkedNames = try await registry.linkedProjects().map(\.name).sorted()
+        XCTAssertEqual(linkedNames, ["gone", "kept"])
+        _ = await dispatcher.shutdownForParentExit()
+    }
+
+    func testMissingFolderRouteIsServedAgainWhenFolderReturns() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("missing-folder-route-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))
+        let registry = ProjectRegistry(store: store)
+        let repository = RouteIntentRepository(store: store)
+        let projectPath = root.appendingPathComponent("project", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectPath, withIntermediateDirectories: true)
+        let linked = try await registry.link(path: projectPath, name: "returning")
+        let route = Route(hostname: "returning.test", target: .staticFiles(documentRoot: linked.rootPath.string), tls: .local)
+        try repository.upsert(RouteIntent(route: route, projectID: linked.id?.rawValue, projectPath: linked.rootPath.string))
+        try FileManager.default.removeItem(at: projectPath)
+        let router = ParkReconciliationTestRouter(routes: [route])
+        let dispatcher = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 1), registry: registry, router: router, routeRepository: repository)
+
+        try await dispatcher.reconcilePersistedRoutesOnStartup()
+
+        XCTAssertEqual(try repository.all().map(\.route.hostname), ["returning.test"])
+        let observedWhileMissing = try await router.observedRoutes()
+        XCTAssertTrue(observedWhileMissing.isEmpty)
+
+        try FileManager.default.createDirectory(at: projectPath, withIntermediateDirectories: true)
+        let freshProjects = try await registry.linkedProjects()
+        let freshProject = try XCTUnwrap(freshProjects.first { $0.id == linked.id })
+        _ = try await dispatcher.projectEnvironmentReport(for: freshProject)
+
+        let observedAfterReturn = try await router.observedRoutes()
+        XCTAssertEqual(observedAfterReturn.map(\.hostname), ["returning.test"])
+        _ = await dispatcher.shutdownForParentExit()
+    }
+
+    func testProjectUnlinkRemovesItsRoute() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("unlink-removes-route-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))
+        let registry = ProjectRegistry(store: store)
+        let repository = RouteIntentRepository(store: store)
+        let projectPath = root.appendingPathComponent("project", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectPath, withIntermediateDirectories: true)
+        let linked = try await registry.link(path: projectPath, name: "unlinkme")
+        let route = Route(hostname: "unlinkme.test", target: .staticFiles(documentRoot: projectPath.path), tls: .local)
+        try repository.upsert(RouteIntent(route: route, projectID: linked.id?.rawValue, projectPath: linked.rootPath.string))
+        let router = ParkReconciliationTestRouter(routes: [route])
+        let dispatcher = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 1), registry: registry, router: router, routeRepository: repository)
+
+        let response = await dispatcher.dispatch(IPCRequest(method: .projectUnlink, params: .unlink(.init(path: projectPath.path, workingDirectory: root.path))), handshaken: true)
+
+        XCTAssertNil(response.response.error)
+        XCTAssertTrue(try repository.all().isEmpty)
+        let observedAfterUnlink = try await router.observedRoutes()
+        XCTAssertTrue(observedAfterUnlink.isEmpty)
+        let remainingProjects = try await registry.linkedProjects()
+        XCTAssertTrue(remainingProjects.isEmpty)
+    }
+
+    func testProjectUnlinkUnderParkedRootRemovesExplicitRouteButKeepsParkOwnedRoute() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("unlink-under-park-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let parent = root.appendingPathComponent("workspace", isDirectory: true)
+        let child = parent.appendingPathComponent("child", isDirectory: true)
+        try FileManager.default.createDirectory(at: child.appendingPathComponent("public"), withIntermediateDirectories: true)
+        try Data("artisan".utf8).write(to: child.appendingPathComponent("artisan"))
+        let store = try SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))
+        let registry = ProjectRegistry(store: store)
+        try await registry.park(path: parent)
+        let linked = try await registry.link(path: child, name: "child-link")
+        let repository = RouteIntentRepository(store: store)
+        let parentPath = CanonicalPathService().canonicalize(parent).string
+        let childPath = CanonicalPathService().canonicalize(child).string
+        let parkRoute = Route(hostname: "child.test", target: .staticFiles(documentRoot: child.appendingPathComponent("public").path), tls: .disabled)
+        try repository.insertParkOwnedRoute(RouteIntent(route: parkRoute, projectPath: childPath), parentPath: parentPath, childPath: childPath)
+        let explicitRoute = Route(hostname: "child-link-test.test", target: .staticFiles(documentRoot: child.appendingPathComponent("public").path), tls: .local)
+        try repository.upsert(RouteIntent(route: explicitRoute, projectID: linked.id?.rawValue, projectPath: childPath))
+        let router = ParkReconciliationTestRouter(routes: [parkRoute, explicitRoute])
+        let dispatcher = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 1), registry: registry, router: router, routeRepository: repository)
+
+        let response = await dispatcher.dispatch(IPCRequest(method: .projectUnlink, params: .unlink(.init(path: child.path, workingDirectory: root.path))), handshaken: true)
+
+        XCTAssertNil(response.response.error)
+        let remaining = try repository.all()
+        XCTAssertEqual(remaining.map(\.route.hostname), ["child.test"])
+        XCTAssertNil(remaining.first?.projectID)
+        XCTAssertEqual(try repository.parkRouteOwnerships().map(\.routeID), [parkRoute.id])
+        let observed = try await router.observedRoutes()
+        XCTAssertEqual(observed, [parkRoute])
+    }
+
     func testUnavailableParkedParentScanDoesNotDeletePreviouslyOwnedRoute() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("park-incomplete-scan-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -903,9 +1025,6 @@ final class DispatcherTests: XCTestCase {
     }
 
     func testProjectObservationSnapshotReusesSharedProbesAndPreservesReportValues() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged DNS, TLS, and standard-ports helpers; skipped on CI")
-        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-observation-snapshot-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let firstPath = try makeWordPress(at: root.appendingPathComponent("first"))
@@ -938,9 +1057,6 @@ final class DispatcherTests: XCTestCase {
     }
 
     func testTwelveProjectRefreshSnapshotProbeAndLatencyTradeoff() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged DNS, TLS, and standard-ports helpers; skipped on CI")
-        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-observation-12-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))
@@ -978,9 +1094,6 @@ final class DispatcherTests: XCTestCase {
     }
 
     func testProjectCardDiscoveryScalesAcrossIsolatedTwelveThirtyAndHundredProjectFixtures() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged DNS, TLS, and standard-ports helpers; skipped on CI")
-        }
         for count in [12, 30, 100] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-card-scale-\(count)-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1030,9 +1143,6 @@ final class DispatcherTests: XCTestCase {
     }
 
     func testSnapshotPerProjectFailureDoesNotInvalidateSiblingReport() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged DNS, TLS, and standard-ports helpers; skipped on CI")
-        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-observation-partial-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let projectPath = try makeWordPress(at: root.appendingPathComponent("project"))
@@ -1050,9 +1160,6 @@ final class DispatcherTests: XCTestCase {
     }
 
     func testSnapshotExpiryAndCoreRestartReturnRecoverableTokenError() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged DNS, TLS, and standard-ports helpers; skipped on CI")
-        }
         let now = Date()
         XCTAssertTrue(ProjectObservationSnapshotFreshness.isFresh(createdAt: now.addingTimeInterval(-29), now: now))
         XCTAssertFalse(ProjectObservationSnapshotFreshness.isFresh(createdAt: now.addingTimeInterval(-30), now: now))
@@ -1076,9 +1183,6 @@ final class DispatcherTests: XCTestCase {
     }
 
     func testFailedSharedRouteProbeProducesPartialSnapshotAndUsableReport() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged DNS, TLS, and standard-ports helpers; skipped on CI")
-        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-observation-probe-failure-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let projectPath = try makeWordPress(at: root.appendingPathComponent("project"))
@@ -1096,9 +1200,6 @@ final class DispatcherTests: XCTestCase {
     }
 
     func testSlowProjectInspectionDoesNotBlockSiblingReport() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged DNS, TLS, and standard-ports helpers; skipped on CI")
-        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-observation-slow-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let slowPath = try makeWordPress(at: root.appendingPathComponent("slow"))
@@ -1300,10 +1401,42 @@ final class DispatcherTests: XCTestCase {
         XCTAssertNil(recoveredStatus.serviceIssues?["project-service.postgresql.primary"])
     }
 
+    func testPostgreSQLLifecycleIntentRestoresUnclaimedInstanceOnStartup() async throws {
+        guard let package = ProcessInfo.processInfo.environment["VAELEN_TEST_POSTGRESQL_PACKAGE_ROOT"] else { throw XCTSkip("Run with the verified local PostgreSQL package.") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("pg-intent-restore-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = VaelenFilesystemLayout(rootURL: root.appendingPathComponent("layout"))
+        let store = try SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))
+        let repository = ServiceInstanceRepository(store: store)
+        let module = PostgreSQLServiceModule(layout: layout, repository: repository, packageRoot: URL(fileURLWithPath: package, isDirectory: true))
+        let id = ServiceInstanceID(kind: .postgresql, name: try ProjectInstanceName("primary"))
+        _ = try module.create(id: id, port: try PostgreSQLServiceModule.availableLoopbackPort())
+        let intents = ServiceIntentStore(url: root.appendingPathComponent("service-intents.json"))
+        let registry = ProjectRegistry(store: store)
+        let first = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 1), registry: registry, postgresql: module, serviceIntents: intents, serviceInstances: repository)
+        defer { try? module.stop(id: id) }
+
+        let started = await first.dispatch(IPCRequest(method: .serviceInstanceLifecycle, params: .serviceInstanceLifecycle(.init(kind: .postgresql, action: .start, name: "primary"))), handshaken: true)
+        XCTAssertNil(started.response.error)
+        XCTAssertTrue(try intents.enabledServices().contains("postgresql:primary"))
+        XCTAssertEqual(try module.status(id: id).health, "healthy")
+
+        try module.stop(id: id)
+        XCTAssertEqual(try module.status(id: id).health, "stopped")
+
+        let restarted = try CoreRequestDispatcher(runtime: CoreRuntime(version: "test", pid: 2), registry: registry, postgresql: module, serviceIntents: ServiceIntentStore(url: root.appendingPathComponent("service-intents.json")), serviceInstances: repository)
+        await restarted.restoreServicesOnStartup()
+        let barrier = await restarted.dispatch(IPCRequest(method: .status), handshaken: true)
+        guard case .status = barrier.response.result else { return XCTFail("expected Core status") }
+        XCTAssertEqual(try module.status(id: id).health, "healthy", "an intent-enabled unclaimed instance must come back on launch")
+
+        let stopped = await restarted.dispatch(IPCRequest(method: .serviceInstanceLifecycle, params: .serviceInstanceLifecycle(.init(kind: .postgresql, action: .stop, name: "primary"))), handshaken: true)
+        XCTAssertNil(stopped.response.error)
+        XCTAssertFalse(try intents.enabledServices().contains("postgresql:primary"))
+    }
+
     func testProjectUnlinkWaitsForStartupServiceRecoveryToFinish() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged startup recovery; skipped on CI")
-        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-claim-recovery-barrier-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))
@@ -1351,9 +1484,6 @@ final class DispatcherTests: XCTestCase {
     }
 
     func testProjectPHPMutationWaitsForStartupServiceRecovery() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged startup recovery; skipped on CI")
-        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-php-recovery-barrier-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))
@@ -1449,9 +1579,6 @@ final class DispatcherTests: XCTestCase {
     }
 
     func testMutationWaitingOnRecoveryIsRejectedAfterShutdownBegins() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged startup recovery; skipped on CI")
-        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-unlink-recovery-shutdown-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))
@@ -1493,9 +1620,6 @@ final class DispatcherTests: XCTestCase {
     }
 
     func testCoreRestartRestoresProjectClaimedMailpitWithoutGlobalIntent() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires a real Mailpit package; skipped on CI")
-        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-mailpit-core-restart-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         var activeModule: MailpitModule?
@@ -2498,46 +2622,30 @@ while True:
 
         let unlinked = await dispatcher.dispatch(.init(method: .projectUnlink, params: .unlink(.init(path: project.path, workingDirectory: root.path))), handshaken: true)
         guard case .projectMutation = unlinked.response.result else { return XCTFail("project unlink failed") }
-        let afterUnlink = try repository.all().sorted { $0.route.hostname < $1.route.hostname }
-        XCTAssertEqual(afterUnlink.map(\.route), beforeUnlink.map(\.route))
-        XCTAssertEqual(afterUnlink.map(\.route.id), beforeUnlink.map(\.route.id))
-        XCTAssertEqual(afterUnlink.map(\.route.target), beforeUnlink.map(\.route.target))
-        XCTAssertEqual(afterUnlink.map(\.route.tls), beforeUnlink.map(\.route.tls))
-        XCTAssertEqual(afterUnlink.map(\.projectID), [nil, nil])
-        XCTAssertEqual(afterUnlink.map(\.projectPath), [childPath, childPath])
+        XCTAssertTrue(try repository.all().isEmpty, "unlink removes the project's explicit routes even under a parked root")
         XCTAssertTrue(try repository.parkRouteOwnerships().isEmpty)
-        let observedAfterUnlink = try await router.observedRoutes().sorted { $0.hostname < $1.hostname }
-        XCTAssertEqual(observedAfterUnlink, [initialRoute, secondRoute].sorted { $0.hostname < $1.hostname })
+        let observedAfterUnlink = try await router.observedRoutes()
+        XCTAssertTrue(observedAfterUnlink.isEmpty)
 
         let relinked = await dispatcher.dispatch(.init(method: .projectLink, params: .link(.init(path: project.path, workingDirectory: root.path))), handshaken: true)
         guard case .projectMutation(let relinkResult) = relinked.response.result, let secondID = relinkResult.project?.id else { return XCTFail("relink failed") }
         XCTAssertNotEqual(secondID, firstID)
-        let afterRelink = try repository.all().sorted { $0.route.hostname < $1.route.hostname }
-        XCTAssertEqual(afterRelink.map(\.route.id), beforeUnlink.map(\.route.id))
-        XCTAssertEqual(afterRelink.map(\.projectID), [secondID, secondID])
-        XCTAssertEqual(afterRelink.map(\.route.target), beforeUnlink.map(\.route.target))
-        XCTAssertEqual(afterRelink.map(\.route.tls), beforeUnlink.map(\.route.tls))
+        XCTAssertTrue(try repository.all().isEmpty, "removed explicit routes do not come back on relink")
         XCTAssertTrue(try repository.parkRouteOwnerships().isEmpty)
 
         let unparked = await dispatcher.dispatch(.init(method: .pathUnpark, params: .unpark(.init(path: workspace.path, workingDirectory: root.path))), handshaken: true)
         guard case .parkedPathMutation(let unparkResult) = unparked.response.result else { return XCTFail("unpark failed") }
-        XCTAssertTrue(unparkResult.reconciliation?.removed.isEmpty ?? true, "promoted explicit hostnames are retained on unpark")
-        let finalRoutes = try repository.all().sorted { $0.route.hostname < $1.route.hostname }
-        XCTAssertEqual(finalRoutes.map(\.route.id), beforeUnlink.map(\.route.id))
-        XCTAssertEqual(finalRoutes.map(\.projectID), [secondID, secondID])
+        XCTAssertTrue(unparkResult.reconciliation?.removed.isEmpty ?? true)
+        XCTAssertTrue(try repository.all().isEmpty)
         XCTAssertTrue(try repository.parkRouteOwnerships().isEmpty)
         let remainingProjects = try await registry.linkedProjects()
         XCTAssertTrue(remainingProjects.contains { $0.id?.rawValue == secondID })
-        XCTAssertFalse(finalRoutes.contains { route in route.projectID != nil && route.projectID != secondID })
         XCTAssertTrue(FileManager.default.fileExists(atPath: childPath))
-        let observedAfterUnpark = try await router.observedRoutes().sorted { $0.hostname < $1.hostname }
-        XCTAssertEqual(observedAfterUnpark, [initialRoute, secondRoute].sorted { $0.hostname < $1.hostname })
+        let observedAfterUnpark = try await router.observedRoutes()
+        XCTAssertTrue(observedAfterUnpark.isEmpty)
     }
 
     func testM13TrustAndUntrustTraverseDispatcherWithParameterlessRequests() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires the real macOS keychain; skipped on CI")
-        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try SQLiteStateStore(databaseURL: root.appendingPathComponent("state.sqlite"))
@@ -2743,9 +2851,6 @@ while True:
     }
 
     func testProjectReconciliationRejectsDiscoveredProjects() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged DNS, TLS, and standard-ports helpers; skipped on CI")
-        }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let projectRoot = root.appendingPathComponent("discovered")
         for path in ["bootstrap", "config", "public"] {

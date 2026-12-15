@@ -78,7 +78,7 @@ private struct ServiceSwitch: View {
             set: { value in if value != isOn && !isDisabled { action(value) } }
         ))
         .labelsHidden()
-        .toggleStyle(SettingsSwitchToggleStyle(width: 32, height: 18, knob: 14))
+        .toggleStyle(SettingsPrototypeToggleStyle(width: 32, height: 18, knob: 14))
         .help(helpText ?? title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(isDisabled ? .isButton : [])

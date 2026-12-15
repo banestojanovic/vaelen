@@ -4,13 +4,6 @@ import CryptoKit
 @testable import VaelenCore
 
 final class TLSCapabilityTests: XCTestCase {
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires the real macOS keychain; skipped on CI")
-        }
-    }
-
     private final class FakeTrustBoundary: @unchecked Sendable, TLSTrustBoundary {
         var trusted = false
         var unsupported = false
@@ -337,6 +330,8 @@ final class TLSCapabilityTests: XCTestCase {
     func testLocalNamespaceRejectsPublicNames() throws {
         XCTAssertEqual(try LocalTLSNamespace.validate("api.SyncProof.TEST"), "api.syncproof.test")
         XCTAssertEqual(try LocalTLSNamespace.validate("*.CallTheWaiter.TEST"), "*.callthewaiter.test")
+        XCTAssertEqual(try LocalTLSNamespace.validate("CoalitionTest.LOCAL"), "coalitiontest.local")
+        XCTAssertEqual(try LocalTLSNamespace.validate("*.CoalitionTest.LOCAL"), "*.coalitiontest.local")
         for name in ["*.*.test", "api.*.test", "*.com"] { XCTAssertThrowsError(try LocalTLSNamespace.validate(name)) }
         for name in ["google.com", "github.com", "apple.com", "example.com"] { XCTAssertThrowsError(try LocalTLSNamespace.validate(name)) }
     }

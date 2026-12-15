@@ -73,9 +73,6 @@ final class PHPDefaultSwitchTests: XCTestCase {
     }
 
     func testColdAndWarmSwitchWithSixInheritedRoutes() async throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("Requires privileged DNS, TLS, and standard-ports helpers; skipped on CI")
-        }
         var installedPackages: [String: PHPPackage] = [:]
         for version in ["8.4.23", "8.3.29"] {
             let live = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Vaelen/packages/php/\(version)")

@@ -62,7 +62,7 @@ quit_body="$(sed -n '/^    func quitVaelen() async {/,$p' "$ROOT/App/Vaelen/Vael
 invalid_guard_line="$(printf '%s\n' "$quit_body" | grep -nF 'if VaelenTestRuntimePaths.hasInvalidCoreRuntime()' | cut -d: -f1)"
 terminate_line="$(printf '%s\n' "$quit_body" | grep -nF 'terminateAfterCleanQuit()' | head -n 1 | cut -d: -f1)"
 return_line="$(printf '%s\n' "$quit_body" | grep -nF 'return' | head -n 1 | cut -d: -f1)"
-shutdown_line="$(printf '%s\n' "$quit_body" | grep -nF 'shutdownClient.shutdown(stopServices:' | cut -d: -f1)"
+shutdown_line="$(printf '%s\n' "$quit_body" | grep -nF 'shutdownClient.shutdownWithin(stopServices:' | cut -d: -f1)"
 activity_line="$(printf '%s\n' "$quit_body" | grep -nF 'VaelenActivitySignal.markInactive()' | cut -d: -f1)"
 [[ -n "$invalid_guard_line" && -n "$terminate_line" && -n "$return_line" && -n "$shutdown_line" && -n "$activity_line" ]]
 (( invalid_guard_line < terminate_line && terminate_line < return_line && return_line < shutdown_line && return_line < activity_line ))

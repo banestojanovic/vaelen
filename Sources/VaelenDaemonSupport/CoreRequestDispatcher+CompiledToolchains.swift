@@ -18,7 +18,7 @@ extension CoreRequestDispatcher {
             _ = routeID
         }
         guard changed else { return true }
-        let allRoutes = routeIntents.values.map(\.route).filter { route in !updatedIntents.contains { $0.route.id == route.id } } + updatedIntents.map(\.route)
+        let allRoutes = servedRoutes.filter { route in !updatedIntents.contains { $0.route.id == route.id } } + updatedIntents.map(\.route)
         if (await router.status()).state == .running {
             do {
                 try await router.reconcile(routes: allRoutes)

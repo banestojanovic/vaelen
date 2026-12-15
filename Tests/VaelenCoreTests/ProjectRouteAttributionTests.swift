@@ -28,18 +28,18 @@ final class ProjectRouteAttributionTests: XCTestCase {
         let syncproofID = UUID()
         let legacy = RouteIntent(route: Route(
             hostname: "syncproof.test",
-            target: .fastCGI(socketPath: "/tmp/php.sock", documentRoot: "/Users/example/Code/syncproof/public")
+            target: .fastCGI(socketPath: "/tmp/php.sock", documentRoot: "/Users/banes/Code/syncproof/public")
         ))
         let unrelated = RouteIntent(route: Route(
             hostname: "from-barbell.test",
-            target: .staticFiles(documentRoot: "/Users/example/Code/from-barbell/public")
+            target: .staticFiles(documentRoot: "/Users/banes/Code/from-barbell/public")
         ))
 
         XCTAssertEqual(ProjectRouteAttribution.routes(
-            for: syncproofID, verifiedDocumentRoot: "/Users/example/Code/syncproof/public/", from: [legacy, unrelated]
+            for: syncproofID, verifiedDocumentRoot: "/Users/banes/Code/syncproof/public/", from: [legacy, unrelated]
         ), [legacy])
         XCTAssertTrue(ProjectRouteAttribution.routes(
-            for: syncproofID, verifiedDocumentRoot: "/Users/example/Code/other/public", from: [legacy]
+            for: syncproofID, verifiedDocumentRoot: "/Users/banes/Code/other/public", from: [legacy]
         ).isEmpty)
     }
 

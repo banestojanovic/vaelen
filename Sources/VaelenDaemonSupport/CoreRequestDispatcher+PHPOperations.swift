@@ -58,6 +58,7 @@ extension CoreRequestDispatcher {
         try serviceIntents.set("php:\(version)", enabled: true)
         let reconcileStarted = ContinuousClock.now
         var failures = [String]()
+        failures.append(contentsOf: await reresolvePHPSockets())
         let converged = await reconcileInheritedPHPRoutes(failures: &failures)
         _ = converged
         let reconciliationFinished = ContinuousClock.now
@@ -115,7 +116,7 @@ extension CoreRequestDispatcher {
         let planned = ContinuousClock.now
         if !changed.isEmpty {
             var routingFailed = false
-            do { try await router.reconcile(routes: routeIntents.values.map(\.route)) }
+            do { try await router.reconcile(routes: servedRoutes) }
             catch { failures.append("Routing: \(error.localizedDescription)"); routingFailed = true }
             guard let verifiedObservations = try? await collectProjectReportObservations() else {
                 failures.append("Routing: Vaelen could not verify the applied routes; retry the update")
@@ -137,6 +138,80 @@ extension CoreRequestDispatcher {
         let failureCount = failures.count
         logger.info("PHP inherited-route convergence projects=\(inheritedProjects.count, privacy: .public) scan_ms=\(self.timingMilliseconds(reconcileStarted.duration(to: scanFinished)), privacy: .public) planning_ms=\(self.timingMilliseconds(scanFinished.duration(to: planned)), privacy: .public) apply_verify_ms=\(self.timingMilliseconds(planned.duration(to: finished)), privacy: .public) failures=\(failureCount, privacy: .public)")
         return failures.isEmpty
+    }
+
+    func reresolvePHPSockets() async -> [String] {
+        guard let php, let routeRepository else { return [] }
+        let installedVersions = php.eligibleInstalledVersions().map(\.version)
+        let defaultVersion = php.defaultVersion()
+        let overrides = (try? await registry.phpOverrides()) ?? [:]
+        let projects = (try? await registry.linkedProjects()) ?? []
+        let pathService = CanonicalPathService()
+        func project(for intent: RouteIntent) -> Project? {
+            if let projectID = intent.projectID, let project = projects.first(where: { $0.id?.rawValue == projectID }) { return project }
+            guard let projectPath = intent.projectPath else { return nil }
+            let canonical = pathService.canonicalize(projectPath).string
+            return projects.first { $0.rootPath.string == canonical }
+        }
+        let current = routeIntents.values.sorted { $0.route.hostname < $1.route.hostname }
+        var socketByVersion = [String: String?]()
+        let resolution = PHPRouteSocketReresolver.reresolve(
+            intents: current,
+            installedVersions: installedVersions,
+            defaultVersion: defaultVersion,
+            overrideVersion: { intent in
+                guard let project = project(for: intent), let id = project.id else { return nil }
+                return overrides[id]
+            },
+            socketPath: { version in
+                if let cached = socketByVersion[version] { return cached }
+                let socket = (try? php.status(requestedVersion: version))?.socket
+                socketByVersion[version] = socket
+                return socket
+            }
+        )
+        var issues = resolution.issues.map { issue -> String in
+            if let intent = current.first(where: { $0.route.id == issue.routeID }), let project = project(for: intent) {
+                return "\(project.name): \(issue.message)"
+            }
+            return "Routing: \(issue.hostname): \(issue.message)"
+        }
+        let pendingByRoute = Dictionary(uniqueKeysWithValues: ((try? routeRepository.pendingTransitions()) ?? []).map { ($0.routeID, $0) })
+        let currentByID = Dictionary(uniqueKeysWithValues: current.map { ($0.route.id, $0) })
+        var changed = false
+        for updated in resolution.intents {
+            guard let before = currentByID[updated.route.id], before.route.target != updated.route.target else { continue }
+            guard case .fastCGI(let desiredSocket, _) = updated.route.target,
+                  case .fastCGI(let currentSocket, _) = before.route.target else { continue }
+            let issuePrefix = project(for: before).map { "\($0.name): " } ?? "Routing: \(before.route.hostname): "
+            if let transition = pendingByRoute[updated.route.id] {
+                if transition.desiredSocket == desiredSocket {
+                    routeIntents[updated.route.id] = updated
+                    changed = true
+                } else {
+                    issues.append("\(issuePrefix)a PHP route change is already in progress; retry after it completes")
+                }
+                continue
+            }
+            let currentVersion = PHPRouteSocketReresolver.phpVersion(inSocketPath: currentSocket)
+            do {
+                if let projectID = updated.projectID, let currentVersion, installedVersions.contains(currentVersion) {
+                    let transition = try routeRepository.persistFastCGITargetTransition(id: updated.route.id, projectID: projectID, expectedSocket: currentSocket, desiredSocket: desiredSocket)
+                    routeIntents[updated.route.id] = transition.intent
+                } else {
+                    try routeRepository.upsert(updated)
+                    routeIntents[updated.route.id] = updated
+                }
+                changed = true
+            } catch {
+                issues.append("\(issuePrefix)\(error.localizedDescription)")
+            }
+        }
+        if changed, (await router.status()).state == .running {
+            do { try await router.reconcile(routes: servedRoutes) }
+            catch { issues.append("Routing: \(error.localizedDescription)") }
+        }
+        return issues
     }
 
     func performPHPUpdate(module: PHPModule, params: PHPVersionRequest) async throws -> PHPUpdateResult {
@@ -191,6 +266,7 @@ extension CoreRequestDispatcher {
         }
 
         if outcome.isDefault {
+            failures.append(contentsOf: await reresolvePHPSockets())
             await reconcileInheritedPHPRoutes(failures: &failures)
             if failures.isEmpty { converged.append("routes") }
         }
@@ -210,6 +286,11 @@ extension CoreRequestDispatcher {
                 try await Task.detached { try module.removeReplacedRuntime(version: replaced) }.value
                 try serviceIntents.set("php:\(replaced)", enabled: false)
                 converged.append("cleanup")
+                let removalIssues = await reresolvePHPSockets()
+                if !removalIssues.isEmpty {
+                    failures.append(contentsOf: removalIssues)
+                    failure = failures.joined(separator: "; ")
+                }
             } catch {
                 failures.append("cleanup: \(error.localizedDescription)")
                 failure = failures.joined(separator: "; ")

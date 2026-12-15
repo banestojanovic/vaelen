@@ -1011,7 +1011,7 @@ struct StatusView: View {
                         }
                     ))
                     .labelsHidden()
-                    .toggleStyle(SettingsSwitchToggleStyle(width: 32, height: 18, knob: 14))
+                    .toggleStyle(SettingsPrototypeToggleStyle(width: 32, height: 18, knob: 14))
                     .disabled(defaultXdebug == nil || model.phpConfigurationReadPending || model.phpConfigurationSaving || model.phpRequestInFlight)
                     .accessibilityLabel("Xdebug for default PHP runtime")
                 }

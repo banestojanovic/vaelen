@@ -118,4 +118,13 @@ public struct ServiceControlPresentation: Equatable, Sendable {
         default: return .init(title: "Needs attention", detail: blockedReason ?? status.detail ?? status.conflict, action: .retry, canDisable: true)
         }
     }
+
+    public static func busyText(operation: String?, serviceID: String) -> String? {
+        guard let operation else { return nil }
+        let keywords: [String: String] = ["mysql": "mysql", "mariadb": "mariadb", "mongodb": "mongo", "meilisearch": "meilisearch", "typesense": "typesense", "minio": "minio", "mailpit": "mailpit", "caddy": "caddy", "postgresql": "postgresql", "valkey": "valkey", "dns": "dns"]
+        guard let keyword = keywords[serviceID], operation.lowercased().contains(keyword) else { return nil }
+        if operation.hasPrefix("Installing") { return "Installing…" }
+        if operation.hasPrefix("Removing") { return "Removing…" }
+        return operation.hasPrefix("Stopping") ? "Stopping" : "Starting"
+    }
 }

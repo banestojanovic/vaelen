@@ -48,7 +48,7 @@ struct PHPSettingsView: View {
                     HStack(spacing: 6) {
                         if runtime.isDefault { SettingsChip(text: "Default", accent: true) }
                         Text("\(runtime.version == installed.first?.version && !runtime.isDefault ? "Installed · " : "")\(runtime.usedByProjectCount) site\(runtime.usedByProjectCount == 1 ? "" : "s")")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }) {
                     if runtime.isDefault {
@@ -85,27 +85,27 @@ struct PHPSettingsView: View {
     private var limitsGroup: some View {
         SettingsGroup( "Limits", footnote: "Applies to every version. A site can override these from the Workspace.") {
             SettingsRow("Memory limit") {
-                SettingsLimitStepper(value: Binding(get: { liveLimitSettings.memoryLimitMB }, set: { _ in }), step: 64, range: 16...4096, suffix: " MB", disabled: limitsDisabled) { newValue in
+                SettingsPrototypeStepper(value: Binding(get: { liveLimitSettings.memoryLimitMB }, set: { _ in }), step: 64, range: 16...4096, suffix: " MB", disabled: limitsDisabled) { newValue in
                     let base = liveLimitSettings
                     saveLimits(PHPSettingsValues(uploadLimitMB: base.uploadLimitMB, memoryLimitMB: newValue, maxExecutionTimeSeconds: base.maxExecutionTimeSeconds, maxInputVariables: base.maxInputVariables, postLimitMB: base.postLimitMB, xdebugMode: base.xdebugMode, xdebugClientPort: base.xdebugClientPort))
                 }
             }
             SettingsRow("Upload size") {
-                SettingsLimitStepper(value: Binding(get: { liveLimitSettings.uploadLimitMB }, set: { _ in }), step: 16, range: 1...2048, suffix: " MB", disabled: limitsDisabled) { newValue in
+                SettingsPrototypeStepper(value: Binding(get: { liveLimitSettings.uploadLimitMB }, set: { _ in }), step: 16, range: 1...2048, suffix: " MB", disabled: limitsDisabled) { newValue in
                     let base = liveLimitSettings
                     saveLimits(PHPSettingsValues(uploadLimitMB: newValue, memoryLimitMB: base.memoryLimitMB, maxExecutionTimeSeconds: base.maxExecutionTimeSeconds, maxInputVariables: base.maxInputVariables, postLimitMB: max(base.postLimitMB, newValue + 1), xdebugMode: base.xdebugMode, xdebugClientPort: base.xdebugClientPort))
                 }
             }
             .settingsTopDivider()
             SettingsRow("POST body") {
-                SettingsLimitStepper(value: Binding(get: { liveLimitSettings.postLimitMB }, set: { _ in }), step: 16, range: 1...2048, suffix: " MB", disabled: limitsDisabled) { newValue in
+                SettingsPrototypeStepper(value: Binding(get: { liveLimitSettings.postLimitMB }, set: { _ in }), step: 16, range: 1...2048, suffix: " MB", disabled: limitsDisabled) { newValue in
                     let base = liveLimitSettings
                     saveLimits(PHPSettingsValues(uploadLimitMB: base.uploadLimitMB, memoryLimitMB: base.memoryLimitMB, maxExecutionTimeSeconds: base.maxExecutionTimeSeconds, maxInputVariables: base.maxInputVariables, postLimitMB: newValue, xdebugMode: base.xdebugMode, xdebugClientPort: base.xdebugClientPort))
                 }
             }
             .settingsTopDivider()
             SettingsRow("Max execution time") {
-                SettingsLimitStepper(value: Binding(get: { liveLimitSettings.maxExecutionTimeSeconds }, set: { _ in }), step: 10, range: 0...86400, suffix: " s", disabled: limitsDisabled) { newValue in
+                SettingsPrototypeStepper(value: Binding(get: { liveLimitSettings.maxExecutionTimeSeconds }, set: { _ in }), step: 10, range: 0...86400, suffix: " s", disabled: limitsDisabled) { newValue in
                     let base = liveLimitSettings
                     saveLimits(PHPSettingsValues(uploadLimitMB: base.uploadLimitMB, memoryLimitMB: base.memoryLimitMB, maxExecutionTimeSeconds: newValue, maxInputVariables: base.maxInputVariables, postLimitMB: base.postLimitMB, xdebugMode: base.xdebugMode, xdebugClientPort: base.xdebugClientPort))
                 }
@@ -130,7 +130,7 @@ struct PHPSettingsView: View {
                     }
                 ))
                 .labelsHidden()
-                .toggleStyle(SettingsSwitchToggleStyle())
+                .toggleStyle(SettingsPrototypeToggleStyle())
                 .disabled(defaultVersion == nil || xdebugConfig == nil || limitsDisabled)
                 .accessibilityLabel("Xdebug")
             }
@@ -146,7 +146,7 @@ struct PHPSettingsView: View {
                     TextField("Client port", value: Binding(get: { liveLimitSettings.xdebugClientPort }, set: { newPort in
                         let base = liveLimitSettings
                         saveLimits(PHPSettingsValues(uploadLimitMB: base.uploadLimitMB, memoryLimitMB: base.memoryLimitMB, maxExecutionTimeSeconds: base.maxExecutionTimeSeconds, maxInputVariables: base.maxInputVariables, postLimitMB: base.postLimitMB, xdebugMode: base.xdebugMode, xdebugClientPort: newPort))
-                    }), format: .number)
+                    }), format: PHPSettingsValues.xdebugClientPortFormat)
                         .textFieldStyle(.plain)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 52)

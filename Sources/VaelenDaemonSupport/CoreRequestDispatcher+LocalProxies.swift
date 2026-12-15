@@ -28,7 +28,7 @@ extension CoreRequestDispatcher {
             } else {
                 if owned.phase == .prepared { try localProxyRepository.activate(routeID: owned.routeID, expectedRoute: owned.route) }
                 if (await router.status()).state == .running {
-                    do { try await router.reconcile(routes: routeIntents.values.map(\.route)) }
+                    do { try await router.reconcile(routes: servedRoutes) }
                     catch { throw IPCErrorPayload(code: .invalidRequest, message: "Proxy \(configuration.hostname) is saved, but Caddy did not apply it. Start or retry Vaelen routing; the upstream was not started.") }
                 }
                 let proxy = try await localProxyList().first(where: { $0.routeID == owned.routeID.description }) ?? { throw LocalProxyError.recordMismatch }()
@@ -54,7 +54,7 @@ extension CoreRequestDispatcher {
         routeIntents[route.id] = intent
         try localProxyRepository.activate(routeID: route.id, expectedRoute: route)
         if (await router.status()).state == .running {
-            do { try await router.reconcile(routes: routeIntents.values.map(\.route)) }
+            do { try await router.reconcile(routes: servedRoutes) }
             catch { throw IPCErrorPayload(code: .invalidRequest, message: "Proxy \(route.hostname) is saved, but Caddy did not apply it. Start or retry Vaelen routing; the upstream was not started.") }
         }
         let proxy = try await localProxyList().first(where: { $0.routeID == route.id.description }) ?? { throw LocalProxyError.recordMismatch }()
@@ -78,7 +78,7 @@ extension CoreRequestDispatcher {
         let routerState = await router.status()
         if routerState.state == .running {
             do {
-                try await router.reconcile(routes: routeIntents.values.map(\.route))
+                try await router.reconcile(routes: servedRoutes)
                 guard try await completeProxyDeletionsIfConverged() else {
                     throw IPCErrorPayload(code: .invalidRequest, message: "Proxy \(normalizedHostname) is removed from saved routing, but Caddy has not confirmed removal. Retry after checking Caddy.")
                 }

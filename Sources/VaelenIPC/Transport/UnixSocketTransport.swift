@@ -4,6 +4,7 @@ import Foundation
 public final class UnixSocketTransport: CoreTransport, @unchecked Sendable {
     private let path: String
     private var fileDescriptor: Int32 = -1
+    private var terminated = false
     private let lock = NSLock()
     private let readQueue = DispatchQueue(label: "dev.vaelen.ipc.unix-socket.read")
     private let writeQueue = DispatchQueue(label: "dev.vaelen.ipc.unix-socket.write")
@@ -66,6 +67,7 @@ public final class UnixSocketTransport: CoreTransport, @unchecked Sendable {
     }
 
     public func disconnect() async {
+        markTerminated()
         let fd = takeDescriptor()
         if fd >= 0 { close(fd) }
     }
@@ -84,7 +86,18 @@ public final class UnixSocketTransport: CoreTransport, @unchecked Sendable {
 
     private func setDescriptor(_ descriptor: Int32) {
         lock.lock()
+        if terminated {
+            lock.unlock()
+            close(descriptor)
+            return
+        }
         fileDescriptor = descriptor
+        lock.unlock()
+    }
+
+    private func markTerminated() {
+        lock.lock()
+        terminated = true
         lock.unlock()
     }
 

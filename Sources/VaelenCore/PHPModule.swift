@@ -87,9 +87,10 @@ public struct PHPInstalledPackageObservation: Codable, Equatable, Sendable {
     public let version: String?
     public let eligibility: PHPPackageEligibility
     public let reason: String?
+    public let missingExtensions: [String]
 
-    public init(package: PHPPackage?, version: String?, eligibility: PHPPackageEligibility, reason: String? = nil) {
-        self.package = package; self.version = version; self.eligibility = eligibility; self.reason = reason
+    public init(package: PHPPackage?, version: String?, eligibility: PHPPackageEligibility, reason: String? = nil, missingExtensions: [String] = []) {
+        self.package = package; self.version = version; self.eligibility = eligibility; self.reason = reason; self.missingExtensions = missingExtensions
     }
 }
 
@@ -268,8 +269,12 @@ public enum PHPPackageProvider: Sendable {
     /// provider's own infrastructure.
     public static let artifactHosts: Set<String> = [
         "dl.static-php.dev",
+        "files.static-php.dev",
         "static-php-cli.fra1.digitaloceanspaces.com",
+        "github.com",
+        "objects.githubusercontent.com",
     ]
+    public static let releaseBaseURL = "https://github.com/banestojanovic/vaelen/releases/download"
     /// Extensions the product validates after installing a package. A version is
     /// only offered when the provider's binaries actually carry all of these.
     /// This contract is deliberately not weakened to accommodate a smaller
@@ -279,6 +284,7 @@ public enum PHPPackageProvider: Sendable {
         "mbstring", "mysqli", "mysqlnd", "openssl", "pcntl", "pdo", "pdo_mysql", "phar",
         "session", "simplexml", "sodium", "tokenizer", "xml", "xmlreader", "xmlwriter", "zip",
     ]
+    public static let diagnosedExtensions = ["pdo_sqlite", "sqlite3"]
     /// Optional extensions are reported honestly when absent rather than
     /// required.
     public static let optionalExtensions = ["imagick"]
@@ -463,16 +469,18 @@ public struct FilePHPManifestLocation: PHPManifestLocation {
         return [("cli", cli), ("fpm", fpm)].allSatisfy { kind, artifact in
             let modernSource = release.url == PHPPackageProvider.baseURL && release.tag == PHPPackageProvider.channel
             let legacySource = release.url == PHPPackageProvider.legacyBaseURL && release.tag == PHPPackageProvider.legacyChannel && PHPPackageProvider.legacyVersions.contains(version)
+            let releaseSource = release.url == "\(PHPPackageProvider.releaseBaseURL)/php-\(version)" && release.tag == "php-\(version)"
+            let expectedHost = releaseSource ? "github.com" : "dl.static-php.dev"
             let expectedFile = legacySource ? "archive-v2-\(version)-\(kind)-macos-aarch64.tar.gz" : PHPPackageProvider.artifactFile(version: version, kind: kind)
             let expectedURL = "\(release.url)/php-\(version)-\(kind)-macos-aarch64.tar.gz"
-            guard modernSource || legacySource,
+            guard modernSource || legacySource || releaseSource,
                   artifact.file == expectedFile,
                   artifact.url == expectedURL,
                   let url = URL(string: artifact.url),
                   url.scheme?.lowercased() == "https",
                   let host = url.host?.lowercased(),
                   PHPPackageProvider.artifactHosts.contains(host),
-                  host == "dl.static-php.dev",
+                  host == expectedHost,
                   url.path.hasSuffix("/php-\(version)-\(kind)-macos-aarch64.tar.gz"),
                   artifact.sha256.count == 64,
                   artifact.sha256.allSatisfy({ $0.isHexDigit }),
@@ -1500,6 +1508,7 @@ public final class PHPModule: @unchecked Sendable {
         let metadata: Data
         let cli: ExecutableIdentity
         let fpm: ExecutableIdentity
+        let missingExtensions: [String]
     }
     private var validatedPackages: [String: ValidatedPackage] = [:]
     private var switchTimings: [String: Double] = [:]
@@ -2621,7 +2630,7 @@ public func selectDefault(requestedVersion: String) throws -> PHPRuntimeCatalog 
         let cached = validatedPackages[directory.path]
         validationLock.unlock()
         if cached?.metadata == data, cached?.cli == cli, cached?.fpm == fpm {
-            return .init(package: package, version: package.version, eligibility: .eligible)
+            return .init(package: package, version: package.version, eligibility: .eligible, missingExtensions: cached?.missingExtensions ?? [])
         }
         do {
             try validateInstalledExecutable(package.cliPath, expected: package.version, name: "php")
@@ -2629,18 +2638,25 @@ public func selectDefault(requestedVersion: String) throws -> PHPRuntimeCatalog 
         } catch {
             return .init(package: package, version: package.version, eligibility: .invalid, reason: "Package executable validation failed.")
         }
+        let missingExtensions = missingRequiredExtensions(cliPath: package.cliPath)
         if executableIdentity(package.cliPath) == cli, executableIdentity(package.fpmPath) == fpm {
             validationLock.lock()
-            validatedPackages[directory.path] = ValidatedPackage(metadata: data, cli: cli, fpm: fpm)
+            validatedPackages[directory.path] = ValidatedPackage(metadata: data, cli: cli, fpm: fpm, missingExtensions: missingExtensions)
             validationLock.unlock()
         }
-        return .init(package: package, version: package.version, eligibility: .eligible)
+        return .init(package: package, version: package.version, eligibility: .eligible, missingExtensions: missingExtensions)
     }
 
     private func executableIdentity(_ path: String) -> ExecutableIdentity? {
         var info = stat()
         guard stat(path, &info) == 0, manager.isExecutableFile(atPath: path) else { return nil }
         return .init(device: UInt64(info.st_dev), inode: UInt64(info.st_ino), size: info.st_size, mode: info.st_mode, modified: info.st_mtimespec, changed: info.st_ctimespec)
+    }
+
+    private func missingRequiredExtensions(cliPath: String) -> [String] {
+        guard let output = moduleListOutput(cliPath: cliPath) else { return [] }
+        let modules = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        return (PHPPackageProvider.requiredExtensions + PHPPackageProvider.diagnosedExtensions).filter { !modules.contains($0) }
     }
 
     private func validateInstalledExecutable(_ path: String, expected: String, name: String) throws {
@@ -2696,6 +2712,11 @@ public func selectDefault(requestedVersion: String) throws -> PHPRuntimeCatalog 
     /// host against the provider allowlist before any request is made.
     private func resolveArtifactSource(_ artifact: PHPArtifact, base: URL?) throws -> URL {
         if let base, base.isFileURL, manager.fileExists(atPath: base.appendingPathComponent(artifact.file).path) {
+            return base.appendingPathComponent(artifact.file)
+        }
+        if let base, base.scheme?.lowercased() == "http",
+           let host = base.host?.lowercased(),
+           ["127.0.0.1", "localhost", "::1"].contains(host) {
             return base.appendingPathComponent(artifact.file)
         }
         guard let remote = URL(string: artifact.url), let scheme = remote.scheme?.lowercased(), let host = remote.host?.lowercased() else {
@@ -2804,6 +2825,34 @@ public func selectDefault(requestedVersion: String) throws -> PHPRuntimeCatalog 
         }
     }
     private func command(_ path: String, _ args: [String]) throws -> String { let process = Process(); let pipe = Pipe(); process.executableURL = URL(fileURLWithPath: path); process.arguments = args; process.standardOutput = pipe; process.standardError = FileHandle.nullDevice; try process.run(); let output = pipe.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit(); guard process.terminationStatus == 0 else { throw PHPModuleError.validationFailed(path) }; return String(data: output, encoding: .utf8) ?? "" }
+    private func moduleListOutput(cliPath: String) -> String? {
+        let process = Process()
+        let pipe = Pipe()
+        let finished = DispatchSemaphore(value: 0)
+        let buffer = PHPModuleCommandOutputBuffer()
+        process.executableURL = URL(fileURLWithPath: cliPath)
+        process.arguments = ["-m"]
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if !chunk.isEmpty { buffer.append(chunk) }
+        }
+        process.terminationHandler = { _ in finished.signal() }
+        do { try process.run() } catch { pipe.fileHandleForReading.readabilityHandler = nil; return nil }
+        if finished.wait(timeout: .now() + 2) == .timedOut {
+            process.terminate()
+            if finished.wait(timeout: .now() + 0.25) == .timedOut {
+                if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) }
+                finished.wait()
+            }
+            pipe.fileHandleForReading.readabilityHandler = nil
+            return nil
+        }
+        pipe.fileHandleForReading.readabilityHandler = nil
+        guard process.terminationStatus == 0 else { return nil }
+        return String(data: buffer.data, encoding: .utf8) ?? ""
+    }
     private func sha256(_ url: URL) -> String? { (try? command("/usr/bin/shasum", ["-a", "256", url.path]))?.split(separator: " ").first.map(String.init) }
     private func socketPath(_ version: String) -> String { layout.rootURL.appendingPathComponent("runtime/sockets/php/php-\(version).sock").path }
     private func processRecordURL(_ version: String) -> URL { layout.phpInstancesDirectoryURL.appendingPathComponent(version).appendingPathComponent("process.json") }
@@ -2865,3 +2914,10 @@ public func selectDefault(requestedVersion: String) throws -> PHPRuntimeCatalog 
 }
 
 private enum IPCJSON { static let encoder = JSONEncoder() }
+
+private final class PHPModuleCommandOutputBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = Data()
+    func append(_ data: Data) { lock.lock(); storage.append(data); lock.unlock() }
+    var data: Data { lock.lock(); defer { lock.unlock() }; return storage }
+}

@@ -159,6 +159,16 @@ public struct GoToolchainManager: @unchecked Sendable {
         return nil
     }
 
+    public func preferredInstalledVersion(at projectRoot: URL?) -> String? {
+        if let projectRoot {
+            let spec = requiredSpec(at: projectRoot)
+            if let exact = spec.exact, isInstalled(exact) { return exact }
+            if let minimum = spec.minimum, let candidate = installedVersions().first(where: { GoVersion($0)?.isAtLeast(minimum) == true }) { return candidate }
+        }
+        if let stored = defaultVersion(), isInstalled(stored) { return stored }
+        return installedVersions().first
+    }
+
     public func availableVersions() throws -> [String] {
         let url = URL(string: "https://go.dev/dl/?mode=json")!
         let data = try fetchData(url)

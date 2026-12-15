@@ -355,6 +355,54 @@ final class ClientTests: XCTestCase {
             }
         }
     }
+    func testConnectWithinTimesOutAndDisconnectsWhenHandshakeNeverAnswers() async {
+        let transport = HangingTransport(respondToHandshake: false, respondToShutdown: false)
+        let client = VaelenCoreClient(transport: transport, identity: ClientIdentity(name: "test", version: VaelenBuildInfo.version))
+        let box = CompletionBox()
+        Task {
+            do {
+                try await client.connectWithin(.seconds(1))
+                await box.markFinished(correctly: false)
+            } catch CoreClientError.coreUnavailable {
+                await box.markFinished(correctly: true)
+            } catch {
+                await box.markFinished(correctly: false)
+            }
+        }
+        let connectFinished = await box.waitFinished(seconds: 5)
+        XCTAssertTrue(connectFinished, "connectWithin must give up when Core never answers the handshake")
+        let connectCorrect = await box.finishedCorrectly
+        XCTAssertTrue(connectCorrect)
+        let disconnects = await transport.disconnectCount()
+        XCTAssertGreaterThanOrEqual(disconnects, 1, "connectWithin timeout must disconnect the transport to unblock the pending read")
+    }
+
+    func testShutdownWithinTimesOutAndDisconnectsWhenShutdownNeverAnswers() async throws {
+        let transport = HangingTransport(respondToHandshake: true, respondToShutdown: false)
+        let client = VaelenCoreClient(transport: transport, identity: ClientIdentity(name: "test", version: VaelenBuildInfo.version))
+        try await client.connect()
+        let box = CompletionBox()
+        Task {
+            let response = await client.shutdownWithin(stopServices: true, timeout: .seconds(1))
+            await box.markFinished(correctly: response == nil)
+        }
+        let shutdownFinished = await box.waitFinished(seconds: 5)
+        XCTAssertTrue(shutdownFinished, "shutdownWithin must give up when Core never answers shutdown")
+        let shutdownCorrect = await box.finishedCorrectly
+        XCTAssertTrue(shutdownCorrect)
+        let disconnects = await transport.disconnectCount()
+        XCTAssertGreaterThanOrEqual(disconnects, 1, "shutdownWithin timeout must disconnect the transport to unblock the pending read")
+    }
+
+    func testConnectWithinAndShutdownWithinSucceedWithResponsiveTransport() async throws {
+        let transport = HangingTransport(respondToHandshake: true, respondToShutdown: true)
+        let client = VaelenCoreClient(transport: transport, identity: ClientIdentity(name: "test", version: VaelenBuildInfo.version))
+        try await client.connectWithin(.seconds(2))
+        let response = await client.shutdownWithin(stopServices: true, timeout: .seconds(2))
+        XCTAssertEqual(response?.completed, true)
+        await client.disconnect()
+    }
+
 }
 
 private actor ConnectRecordingTransport: CoreTransport {
@@ -515,4 +563,77 @@ private struct UnavailableTransport: CoreTransport {
     func write(_ data: Data) async throws { throw CoreTransportError.notConnected }
     func read() async throws -> Data { throw CoreTransportError.unavailable }
     func disconnect() async {}
+}
+
+private actor CompletionBox {
+    private var finished = false
+    private var correctly = false
+    func markFinished(correctly: Bool) {
+        finished = true
+        self.correctly = correctly
+    }
+    var finishedCorrectly: Bool { correctly }
+    func waitFinished(seconds: Int) async -> Bool {
+        for _ in 0..<(seconds * 20) {
+            if finished { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return finished
+    }
+}
+
+private actor HangingTransport: CoreTransport {
+    private let respondToHandshake: Bool
+    private let respondToShutdown: Bool
+    private var decoder = FrameDecoder()
+    private var responses: [Data] = []
+    private var disconnected = false
+    private var disconnects = 0
+    private var readWaiters: [CheckedContinuation<Void, Never>] = []
+
+    init(respondToHandshake: Bool, respondToShutdown: Bool) {
+        self.respondToHandshake = respondToHandshake
+        self.respondToShutdown = respondToShutdown
+    }
+
+    func connect() async throws {}
+
+    func write(_ data: Data) async throws {
+        for frame in try decoder.append(data) {
+            let request = try IPCCodec.decode(IPCRequest.self, from: frame)
+            let result: ResponseResult?
+            switch request.knownMethod {
+            case .handshake where respondToHandshake:
+                result = .handshake(.init(protocolVersion: 1, coreVersion: VaelenBuildInfo.version, schemaCompatibilityVersion: VaelenBuildInfo.schemaCompatibilityVersion, buildIdentity: VaelenBuildInfo.buildIdentity))
+            case .shutdown where respondToShutdown:
+                result = .shutdown(.init(components: [.init(component: "all", succeeded: true, detail: "done")]))
+            default:
+                result = nil
+            }
+            if let result {
+                responses.append(try FrameEncoder().encode(IPCCodec.encode(IPCResponse(id: request.id, result: result))))
+            }
+        }
+        for waiter in readWaiters { waiter.resume() }
+        readWaiters.removeAll()
+    }
+
+    func read() async throws -> Data {
+        while responses.isEmpty {
+            if disconnected { throw CoreTransportError.unavailable }
+            await withCheckedContinuation { continuation in
+                readWaiters.append(continuation)
+            }
+        }
+        return responses.removeFirst()
+    }
+
+    func disconnect() async {
+        disconnects += 1
+        disconnected = true
+        for waiter in readWaiters { waiter.resume() }
+        readWaiters.removeAll()
+    }
+
+    func disconnectCount() -> Int { disconnects }
 }
