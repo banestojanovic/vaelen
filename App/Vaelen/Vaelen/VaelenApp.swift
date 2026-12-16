@@ -108,6 +108,9 @@ struct VaelenApp: App {
             return hosting
         }, opensFixturePopover: model.isSettingsFixture && model.settingsFixturePopover)
         guard isFirstConfiguration else { return }
+        if !model.isSettingsFixture {
+            refreshInstalledCLIFromBundle()
+        }
         if model.isSettingsFixture && model.settingsFixtureWorkspaceSection != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                 SettingsWindowActivation.openWorkspace { openWindow(id: "workspace") }
@@ -117,6 +120,31 @@ struct VaelenApp: App {
         } else if !model.settingsFixturePopover {
             DispatchQueue.main.async {
                 SettingsWindowActivation.openSettings { openSettings() }
+            }
+        }
+    }
+
+    private func refreshInstalledCLIFromBundle() {
+        guard let resources = Bundle.main.resourceURL else { return }
+        let candidate = resources.appendingPathComponent("val")
+        let installer = resources.appendingPathComponent("install-bundled-cli.sh")
+        let transaction = resources.appendingPathComponent("cli-install-transaction.sh")
+        guard FileManager.default.isExecutableFile(atPath: candidate.path),
+              FileManager.default.isExecutableFile(atPath: installer.path),
+              FileManager.default.isReadableFile(atPath: transaction.path) else { return }
+        let binDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Vaelen/bin", isDirectory: true)
+        let localBin = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".local/bin", isDirectory: true)
+        DispatchQueue.global(qos: .utility).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/bash")
+            process.arguments = [installer.path, candidate.path, binDirectory.path, localBin.path, transaction.path]
+            do {
+                try process.run()
+                process.waitUntilExit()
+            } catch {
+                return
             }
         }
     }

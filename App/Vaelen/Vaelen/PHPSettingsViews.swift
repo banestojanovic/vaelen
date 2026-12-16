@@ -11,6 +11,9 @@ struct PHPSettingsView: View {
     let model: AppModel
     @State private var removalVersion: String?
     @State private var stopConfirmation: PHPRuntimeVersion?
+    @State private var shellStatusText: String?
+    @State private var shellErrorText: String?
+    @State private var shellBusy = false
 
     private var catalog: PHPRuntimeCatalog? { model.phpCatalog }
     private var catalogCheckError: String? { model.phpCatalogCheckError ?? catalog?.catalogCheckError }
@@ -112,6 +115,69 @@ struct PHPSettingsView: View {
             }
             .settingsTopDivider()
         }
+    }
+
+    private var installedCLIPath: String {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Vaelen/bin/val").path
+    }
+
+    private var shellButtonTitle: String {
+        if shellStatusText?.contains("Outdated") == true { return "Update" }
+        if shellStatusText?.contains("Enabled") == true { return "Reinstall" }
+        return "Install"
+    }
+
+    private var shellGroup: some View {
+        let cliAvailable = FileManager.default.isExecutableFile(atPath: installedCLIPath)
+        return SettingsGroup("Shell", footnote: shellErrorText) {
+            SettingsRow("Shell integration", detail: shellStatusText ?? (cliAvailable ? "Checking…" : "Vaelen CLI is not installed.")) {
+                Button(shellButtonTitle) { Task { await runShellInstall() } }
+                    .buttonStyle(SettingsBorderedButtonStyle()).foregroundStyle(.primary)
+                    .disabled(!cliAvailable || shellBusy)
+            }
+        }
+    }
+
+    private func runShellCommand(_ arguments: [String]) async -> (Int32, String) {
+        let path = installedCLIPath
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                let pipe = Pipe()
+                process.executableURL = URL(fileURLWithPath: path)
+                process.arguments = arguments
+                process.standardOutput = pipe
+                process.standardError = pipe
+                do {
+                    try process.run()
+                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                    process.waitUntilExit()
+                    continuation.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
+                } catch {
+                    continuation.resume(returning: (-1, error.localizedDescription))
+                }
+            }
+        }
+    }
+
+    private func refreshShellStatus() async {
+        guard FileManager.default.isExecutableFile(atPath: installedCLIPath) else { return }
+        let (_, output) = await runShellCommand(["shell", "status"])
+        let line = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !line.isEmpty { shellStatusText = line }
+    }
+
+    private func runShellInstall() async {
+        shellBusy = true
+        shellErrorText = nil
+        defer { shellBusy = false }
+        let (code, output) = await runShellCommand(["shell", "install"])
+        if code != 0 {
+            let message = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            shellErrorText = message.isEmpty ? "Shell integration update failed." : message
+        }
+        await refreshShellStatus()
     }
 
     private var defaultRuntimeVersion: String? {
@@ -220,10 +286,12 @@ struct PHPSettingsView: View {
                 limitsGroup
                 debuggingGroup
                 filesGroup
+                shellGroup
             }
         }
         .task {
             await model.refreshPHPConfiguration()
+            await refreshShellStatus()
         }
         .confirmationDialog("Remove PHP \(removalVersion ?? "runtime")?", isPresented: Binding(get: { removalVersion != nil }, set: { if !$0 { removalVersion = nil } }), titleVisibility: .visible) {
             if let removalVersion {

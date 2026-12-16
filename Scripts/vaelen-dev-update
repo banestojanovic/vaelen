@@ -438,6 +438,11 @@ codesign --verify --deep --strict "$CANONICAL" || die "installed signature inval
 [[ "$(team_of "$CANONICAL/Contents/Resources/vaelend")" == "$TEAM" ]] || die "installed Core Team ID mismatch"
 [[ "$(schema_constant "$CANONICAL/Contents/Resources/vaelend")" == "$CANDIDATE_SCHEMA" ]] || die "installed Core schema does not match candidate schema $CANDIDATE_SCHEMA"
 
+note "Refreshing the owned CLI from the installed app"
+RESOURCES="$CANONICAL/Contents/Resources"
+[[ -x "$RESOURCES/val" && -x "$RESOURCES/install-bundled-cli.sh" && -f "$RESOURCES/cli-install-transaction.sh" ]] || die "bundled CLI installer is missing"
+"$RESOURCES/install-bundled-cli.sh" "$RESOURCES/val" "$SUPPORT/bin" "$HOME_ROOT/.local/bin" "$RESOURCES/cli-install-transaction.sh" || die "owned CLI update failed"
+
 note "Launching canonical signed app"
 if [[ "$TEST_MODE" == 1 ]]; then
   launch_fixture_app
