@@ -8,6 +8,9 @@ gate_line="$(grep -n 'vaelen_update_cli_preflight "\$CLI" "\$CLI_OWNER" "\$CLI_L
 shutdown_line="$(grep -n '^note "Requesting normal GUI shutdown"' "$ROOT/Scripts/vaelen-dev-update" | cut -d: -f1)"
 stage_line="$(grep -n '^note "Staging signed candidate in \$APPLICATIONS"' "$ROOT/Scripts/vaelen-dev-update" | cut -d: -f1)"
 [[ -n "$gate_line" && "$gate_line" -lt "$shutdown_line" && "$gate_line" -lt "$stage_line" ]] || { echo 'CLI gate is not before production shutdown/staging' >&2; exit 1; }
+refresh_line="$(grep -nF '"$RESOURCES/install-bundled-cli.sh" ' "$ROOT/Scripts/vaelen-dev-update" | tail -n 1 | cut -d: -f1)"
+launch_line="$(grep -nF 'note "Launching canonical signed app"' "$ROOT/Scripts/vaelen-dev-update" | cut -d: -f1)"
+[[ -n "$refresh_line" && "$stage_line" -lt "$refresh_line" && "$refresh_line" -lt "$launch_line" ]] || { echo 'owned CLI refresh is not after app promotion and before launch' >&2; exit 1; }
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 cli="$tmp/val" owner="$tmp/.val.sha256" link="$tmp/link"

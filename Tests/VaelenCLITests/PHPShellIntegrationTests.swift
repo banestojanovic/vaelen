@@ -89,6 +89,99 @@ final class PHPShellIntegrationTests: XCTestCase {
         XCTAssertEqual(result.stderr, "helper error\n")
     }
 
+    func testBlockKindClassifiesKnownTemplates() {
+        XCTAssertEqual(PHPShellIntegration.blockKind(of: Self.outdatedBlock), .outdated)
+        XCTAssertEqual(PHPShellIntegration.blockKind(of: PHPShellIntegration.shellBlock), .current)
+        XCTAssertEqual(PHPShellIntegration.blockKind(of: Self.outdatedBlock + "# user note\n"), .edited)
+        XCTAssertEqual(PHPShellIntegration.blockKind(of: Self.outdatedBlock.replacingOccurrences(of: "\n", with: "\r\n")), .outdated)
+    }
+
+    func testOutdatedBlockReportsOutdatedAndInstallReplacesInPlace() throws {
+        let fixture = try makeShellFixture(block: Self.outdatedBlock)
+        defer { fixture.cleanup() }
+
+        XCTAssertEqual(try PHPShellIntegration.status(), "Shell integration: Outdated, run val shell install or use Settings to update")
+        _ = try PHPShellIntegration.install()
+
+        let updated = try String(contentsOf: fixture.zshrc, encoding: .utf8)
+        XCTAssertTrue(updated.hasPrefix("# user head\nexport EDITOR=nano\n\n"), updated)
+        XCTAssertTrue(updated.contains(PHPShellIntegration.shellBlock))
+        XCTAssertTrue(updated.hasSuffix("\n# user tail\nalias ll=\"ls -la\"\n"), updated)
+        XCTAssertEqual(try PHPShellIntegration.blockKind(of: PHPShellIntegration.shellBlock), .current)
+        XCTAssertEqual(try PHPShellIntegration.status(), "Shell integration: Enabled (zsh)")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: fixture.resolver.path))
+    }
+
+    func testEditedBlockReportsBrokenAndInstallRefuses() throws {
+        let edited = PHPShellIntegration.shellBlock.replacingOccurrences(of: "Vaelen's PHP shell helper is unavailable", with: "Vaelen's PHP helper is unavailable")
+        let fixture = try makeShellFixture(block: edited)
+        defer { fixture.cleanup() }
+        let before = try String(contentsOf: fixture.zshrc, encoding: .utf8)
+
+        XCTAssertEqual(try PHPShellIntegration.status(), "Shell integration: Broken (block or helper is missing, modified, or not executable)")
+        XCTAssertThrowsError(try PHPShellIntegration.install()) { error in
+            XCTAssertTrue(String(describing: error).contains("changed by hand"), "\(error)")
+        }
+        XCTAssertEqual(try String(contentsOf: fixture.zshrc, encoding: .utf8), before)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.resolver.path))
+    }
+
+    func testInstallFromScratchThenStatusEnabledAndIdempotent() throws {
+        let fixture = try makeShellFixture(block: nil)
+        defer { fixture.cleanup() }
+
+        XCTAssertEqual(try PHPShellIntegration.status(), "Shell integration: Disabled")
+        _ = try PHPShellIntegration.install()
+        XCTAssertEqual(try PHPShellIntegration.status(), "Shell integration: Enabled (zsh)")
+        let afterFirst = try String(contentsOf: fixture.zshrc, encoding: .utf8)
+        XCTAssertTrue(afterFirst.contains(PHPShellIntegration.shellBlock))
+        _ = try PHPShellIntegration.install()
+        XCTAssertEqual(try String(contentsOf: fixture.zshrc, encoding: .utf8), afterFirst)
+    }
+
+    private struct ShellFixture {
+        var zshrc: URL
+        var resolver: URL
+        var root: URL
+        func cleanup() {
+            PHPShellIntegration.zshrcURLOverride = nil
+            PHPShellIntegration.binDirectoryOverride = nil
+            PHPShellIntegration.helperSourceOverride = nil
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    private func makeShellFixture(block: String?) throws -> ShellFixture {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vaelen-shell-status-\(UUID().uuidString)")
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        let zshrc = root.appendingPathComponent(".zshrc")
+        let helper = root.appendingPathComponent("helper-source")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+        let head = "# user head\nexport EDITOR=nano\n\n"
+        let tail = "\n# user tail\nalias ll=\"ls -la\"\n"
+        try Data(((block.map { head + $0 } ?? head) + tail).utf8).write(to: zshrc)
+        PHPShellIntegration.zshrcURLOverride = zshrc
+        PHPShellIntegration.binDirectoryOverride = bin
+        PHPShellIntegration.helperSourceOverride = helper
+        return ShellFixture(zshrc: zshrc, resolver: bin.appendingPathComponent("vaelen-php-resolver"), root: root)
+    }
+
+    private static let outdatedBlock = #"""
+    # >>> Vaelen PHP runtime resolution >>>
+    function php() {
+      local _vaelen_php_path
+      _vaelen_php_path="$("$HOME/Library/Application Support/Vaelen/bin/vaelen-php-resolver" php resolve --path)" || return $?
+      if [[ ! -x "$_vaelen_php_path" ]]; then
+        print -u2 "Vaelen could not resolve an executable PHP runtime. Check that Vaelen Core is running and a PHP version is installed."
+        return 127
+      fi
+      "$_vaelen_php_path" "$@"
+    }
+    # <<< Vaelen PHP runtime resolution <<<
+    """#
+
     func testInstalledCLIHandlesNodeWhenResolverIsMissing() throws {
         let result = try runShell(resolverExit: 0, resolverOutput: "", activity: "active", command: "node --version", helperExit: 23, resolverExists: false, installedCLI: true)
 

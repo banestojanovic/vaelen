@@ -144,5 +144,79 @@ cli_txn_install() {
   cli_txn_write_journal "$bin_dir" committed "$recovery_base"
   rm -f "$bin_dir/.val-install-transaction"
   sync
+  cli_installed_recovery="$recovery_dir"
   printf 'Recovery copy and transaction manifest: %s\n' "$recovery_dir"
+}
+
+cli_recovery_is_owned() {
+  local dir="$1" manifest="$1/manifest" entry name key value expected actual
+  [[ -d "$dir" && ! -L "$dir" && -f "$manifest" && ! -L "$manifest" ]] || return 1
+  [[ "$(stat -f %u "$dir")" == "$(id -u)" && "$(stat -f %u "$manifest")" == "$(id -u)" ]] || return 1
+  for entry in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+    [[ -e "$entry" || -L "$entry" ]] || continue
+    name="${entry##*/}"
+    case "$name" in
+      manifest|installed-val.before|owner-record.before|installed-val.candidate|owner-record.candidate) ;;
+      *) return 1 ;;
+    esac
+    [[ -f "$entry" && ! -L "$entry" && "$(stat -f %u "$entry")" == "$(id -u)" ]] || return 1
+  done
+  for key in had_cli had_owner old_cli_sha256 old_owner_sha256 new_cli_sha256 new_owner_sha256 new_owner_value reason; do
+    [[ "$(grep -c "^$key=" "$manifest" || true)" == 1 ]] || return 1
+  done
+  for name in cli owner; do
+    value="$(sed -n "s/^had_${name}=//p" "$manifest")"
+    expected="$(sed -n "s/^old_${name}_sha256=//p" "$manifest")"
+    if [[ "$name" == cli ]]; then entry="$dir/installed-val.before"; else entry="$dir/owner-record.before"; fi
+    if [[ "$value" == true ]]; then
+      [[ -f "$entry" && "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
+      actual="$(shasum -a 256 "$entry" | awk '{print $1}')" || return 1
+      [[ "$actual" == "$expected" ]] || return 1
+    elif [[ "$value" == false ]]; then
+      [[ "$expected" == none && ! -e "$entry" ]] || return 1
+    else
+      return 1
+    fi
+  done
+  for name in cli owner; do
+    if [[ "$name" == cli ]]; then entry="$dir/installed-val.candidate"; else entry="$dir/owner-record.candidate"; fi
+    expected="$(sed -n "s/^new_${name}_sha256=//p" "$manifest")"
+    [[ -f "$entry" && "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
+    actual="$(shasum -a 256 "$entry" | awk '{print $1}')" || return 1
+    [[ "$actual" == "$expected" ]] || return 1
+  done
+  expected="$(sed -n 's/^new_cli_sha256=//p' "$manifest")"
+  [[ "$(sed -n 's/^new_owner_value=//p' "$manifest")" == "$expected" ]] || return 1
+  [[ "$(tr -d '[:space:]' < "$dir/owner-record.candidate")" == "$expected" ]]
+}
+
+cli_prune_recoveries() {
+  local bin_dir="$1" dir base newest="" newest_base="" stamp newest_stamp pid newest_pid
+  [[ ! -e "$bin_dir/.val-install-transaction" && ! -L "$bin_dir/.val-install-transaction" ]] || return 1
+  for dir in "$bin_dir"/.val-recovery-*; do
+    base="${dir##*/}"
+    [[ "$base" =~ ^\.val-recovery-[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]] || continue
+    cli_recovery_is_owned "$dir" || continue
+    stamp="${base%-*}"
+    pid="${base##*-}"
+    newest_stamp="${newest_base%-*}"
+    newest_pid="${newest_base##*-}"
+    if [[ -z "$newest" || "$stamp" > "$newest_stamp" ]] || { [[ "$stamp" == "$newest_stamp" ]] && (( 10#$pid > 10#$newest_pid )); }; then
+      newest="$dir"
+      newest_base="$base"
+    fi
+  done
+  if [[ -n "${cli_installed_recovery:-}" ]] && cli_recovery_is_owned "$cli_installed_recovery"; then
+    newest="$cli_installed_recovery"
+  fi
+  [[ -n "$newest" ]] || return 0
+  for dir in "$bin_dir"/.val-recovery-*; do
+    base="${dir##*/}"
+    [[ "$base" =~ ^\.val-recovery-[0-9]{8}T[0-9]{6}Z-[0-9]+$ && "$dir" != "$newest" ]] || continue
+    cli_recovery_is_owned "$dir" || continue
+    rm -f "$dir/installed-val.before" "$dir/owner-record.before" \
+      "$dir/installed-val.candidate" "$dir/owner-record.candidate" "$dir/manifest" || return 1
+    rmdir "$dir" || return 1
+    printf 'Removed older Vaelen CLI recovery: %s\n' "$dir"
+  done
 }

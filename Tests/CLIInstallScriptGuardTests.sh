@@ -60,6 +60,8 @@ run_expect_refusal "$home" unrelated-link
 
 # Normal verified update works in a disposable home and retains both old files.
 home="$fixture/success"; new_home "$home"
+mkdir -p "$home/Applications"
+ditto "$HOME/Applications/Vaelen.app" "$home/Applications/Vaelen.app"
 installed="$home/Library/Application Support/Vaelen/bin/val"
 owner="$home/Library/Application Support/Vaelen/bin/.val.sha256"
 printf '#!/bin/sh\necho old-owned-copy\n' > "$installed"; chmod 755 "$installed"
@@ -70,4 +72,30 @@ HOME="$home" bash "$script" > "$fixture/success.out" 2>&1
 recovery_dir="$(find "$home/Library/Application Support/Vaelen/bin" -maxdepth 1 -type d -name '.val-recovery-*' | head -n 1)"
 [[ -f "$recovery_dir/installed-val.before" && -f "$recovery_dir/owner-record.before" && -f "$recovery_dir/manifest" ]]
 
-echo 'CLI installer guard tests: PASS (unowned, mismatch, bad recovery pin, unrelated symlink, owned update/retained backups)'
+bundled_installer="$repo_root/Scripts/install-bundled-cli.sh"
+fixture_candidate="$fixture/bundled-val"
+printf '#!/bin/sh\necho bundled\n' > "$fixture_candidate"; chmod 755 "$fixture_candidate"
+
+home="$fixture/bundled"; new_home "$home"
+bin="$home/Library/Application Support/Vaelen/bin"; link="$home/.local/bin/val"
+HOME="$home" bash "$bundled_installer" "$fixture_candidate" "$bin" "$home/.local/bin" "$repo_root/Scripts/cli-install-transaction.sh"
+[[ -L "$link" && "$(readlink "$link")" == "$bin/val" ]]
+[[ "$(tr -d '[:space:]' < "$bin/.val.sha256")" == "$(shasum -a 256 "$fixture_candidate" | awk '{print $1}')" ]]
+printf '#!/bin/sh\necho unowned\n' > "$bin/val"; chmod 755 "$bin/val"
+rm "$bin/.val.sha256"
+before="$(shasum -a 256 "$bin/val" | awk '{print $1}')"
+if HOME="$home" bash "$bundled_installer" "$fixture_candidate" "$bin" "$home/.local/bin" "$repo_root/Scripts/cli-install-transaction.sh"; then
+  echo 'bundled refresh replaced unowned CLI' >&2; exit 1
+fi
+[[ "$(shasum -a 256 "$bin/val" | awk '{print $1}')" == "$before" ]]
+HOME="$home" bash "$bundled_installer" "$fixture_candidate" "$bin" "$home/.local/bin" "$repo_root/Scripts/cli-install-transaction.sh"
+original="$(find "$bin" -maxdepth 1 -type d -name '.val-recovery-*' | head -n 1)"
+older="$bin/.val-recovery-20000101T000000Z-1"
+foreign="$bin/.val-recovery-19990101T000000Z-1"
+cp -R "$original" "$older"
+cp -R "$original" "$foreign"
+printf 'user data\n' > "$foreign/unrelated"
+ln -s "$original" "$bin/.val-recovery-19980101T000000Z-1"
+HOME="$home" bash "$bundled_installer" "$fixture_candidate" "$bin" "$home/.local/bin" "$repo_root/Scripts/cli-install-transaction.sh"
+[[ -d "$original" && ! -e "$older" && -f "$foreign/unrelated" && -L "$bin/.val-recovery-19980101T000000Z-1" ]]
+echo 'CLI installer guards: PASS'

@@ -1,10 +1,27 @@
+import CryptoKit
 import Darwin
 import Foundation
 
 enum PHPShellIntegration {
     private static let begin = "# >>> Vaelen PHP runtime resolution >>>"
     private static let end = "# <<< Vaelen PHP runtime resolution <<<"
+    private static let outdatedBlockDigests: Set<String> = [
+        "ac50b1d0449f697e586b0da08ca9c73e918acdde40c3ac95aa96bccecd823b33",
+        "b942cbc319cb18b0eaef4b35029ae1771a1c144427b447a44fa4dc1754acdfc7",
+        "cbf179db7c99cf3e0e547cd956edb3b53639f9baa3e4e6651c43f60c44ad58bc",
+        "eada68b7074a8039ed493185e0809251b111ec33297f40bc6c0e64ce2a333c78",
+        "2cba7ad74737706f6abc4740b695fdd0f5556a0b44d9e543fd735513e3f332d6",
+    ]
     private static var fileManager: FileManager { .default }
+    nonisolated(unsafe) static var zshrcURLOverride: URL?
+    nonisolated(unsafe) static var binDirectoryOverride: URL?
+    nonisolated(unsafe) static var helperSourceOverride: URL?
+
+    enum BlockKind {
+        case current
+        case outdated
+        case edited
+    }
     static let shellBlock = #"""
     # >>> Vaelen PHP runtime resolution >>>
     function php() {
@@ -79,6 +96,7 @@ enum PHPShellIntegration {
     """#
 
     private static var zshrcURL: URL {
+        if let zshrcURLOverride { return zshrcURLOverride }
         if let override = ProcessInfo.processInfo.environment["VAELEN_ZSHRC"], !override.isEmpty {
             return URL(fileURLWithPath: override).standardizedFileURL
         }
@@ -86,8 +104,26 @@ enum PHPShellIntegration {
     }
 
     private static var resolverDirectory: URL {
-        fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        if let binDirectoryOverride { return binDirectoryOverride }
+        return fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Vaelen/bin", isDirectory: true)
+    }
+
+    static func blockKind(of block: String) -> BlockKind {
+        let normalized = normalizedBlock(block)
+        if normalized == normalizedBlock(shellBlock) { return .current }
+        return outdatedBlockDigests.contains(blockDigest(normalized)) ? .outdated : .edited
+    }
+
+    private static func normalizedBlock(_ block: String) -> String {
+        var result = block.replacingOccurrences(of: "\r\n", with: "\n")
+        while result.hasSuffix("\n") { result.removeLast() }
+        return result
+    }
+
+    private static func blockDigest(_ block: String) -> String {
+        guard let data = block.data(using: .utf8) else { return "" }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     private static var resolverURL: URL { resolverDirectory.appendingPathComponent("vaelen-php-resolver") }
@@ -100,10 +136,17 @@ enum PHPShellIntegration {
         if scan.malformed { return "Shell integration: Broken (incomplete or misordered Vaelen block in \(zshrcURL.path))" }
         if scan.blocks.count > 1 { return "Shell integration: Broken (multiple Vaelen blocks in \(zshrcURL.path))" }
         guard let block = scan.blocks.first else { return "Shell integration: Disabled" }
-        guard block == (try template()), resolverIsOwnedAndValid() || fileManager.isExecutableFile(atPath: cliURL.path) else {
+        switch blockKind(of: block) {
+        case .current:
+            guard resolverIsOwnedAndValid() || fileManager.isExecutableFile(atPath: cliURL.path) else {
+                return "Shell integration: Broken (block or helper is missing, modified, or not executable)"
+            }
+            return "Shell integration: Enabled (zsh)"
+        case .outdated:
+            return "Shell integration: Outdated, run val shell install or use Settings to update"
+        case .edited:
             return "Shell integration: Broken (block or helper is missing, modified, or not executable)"
         }
-        return "Shell integration: Enabled (zsh)"
     }
 
     static func install() throws -> String {
@@ -113,6 +156,21 @@ enum PHPShellIntegration {
             throw CLIError.message("Cannot install shell integration because the Vaelen block markers in \(zshrcURL.path) are incomplete or misordered.")
         }
         let block = try template()
+        if scan.blocks.count == 1 {
+            switch blockKind(of: scan.blocks[0]) {
+            case .edited:
+                throw CLIError.message("Refusing to replace the Vaelen block in \(zshrcURL.path) because it was changed by hand. Edit or remove that block yourself, then run `val shell install` again. No files were changed.")
+            case .outdated:
+                try installResolver()
+                var updated = source
+                updated.replaceSubrange(scan.ranges[0], with: block.hasSuffix("\n") ? block : block + "\n")
+                try writeZshrc(updated)
+                return "Shell integration installed (zsh). Open a new shell or source \(zshrcURL.path)."
+            case .current:
+                try installResolver()
+                return "Shell integration installed (zsh). Open a new shell or source \(zshrcURL.path)."
+            }
+        }
         try installResolver()
 
         let alreadySingle = scan.blocks.count == 1 && scan.blocks[0] == block
@@ -194,7 +252,7 @@ enum PHPShellIntegration {
         if fileManager.fileExists(atPath: resolverURL.path), !fileManager.fileExists(atPath: ownershipURL.path) {
             throw CLIError.message("Refusing to replace an unowned file at \(resolverURL.path). Move it aside, then run `val shell install` again.")
         }
-        guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath(), fileManager.isExecutableFile(atPath: executable.path) else {
+        guard let executable = (helperSourceOverride ?? Bundle.main.executableURL?.resolvingSymlinksInPath()), fileManager.isExecutableFile(atPath: executable.path) else {
             throw CLIError.message("Unable to locate the Vaelen CLI executable to install the shell helper.")
         }
         try fileManager.createDirectory(at: resolverDirectory, withIntermediateDirectories: true)

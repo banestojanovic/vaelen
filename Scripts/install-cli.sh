@@ -70,17 +70,7 @@ acquire_lock() {
     sync
     return 0
   fi
-  [[ -d "$lock_dir" && -f "$lock_dir/owner" ]] || fail "installer lock exists without a verifiable owner: $lock_dir"
-  local owner_pid
-  owner_pid="$(sed -n 's/^pid=//p' "$lock_dir/owner")"
-  [[ "$owner_pid" =~ ^[0-9]+$ ]] || fail "installer lock owner record is invalid: $lock_dir"
-  if kill -0 "$owner_pid" 2>/dev/null; then fail "another Vaelen CLI installation may be active (pid $owner_pid)"; fi
-  rm -f "$lock_dir/owner"
-  rmdir "$lock_dir" 2>/dev/null || fail "stale installer lock could not be cleared safely: $lock_dir"
-  mkdir "$lock_dir" || fail "unable to acquire CLI installer lock"
-  printf 'pid=%s\n' "$$" > "$lock_dir/owner"
-  chmod 600 "$lock_dir/owner"
-  sync
+  fail "another CLI installer or an unverified stale lock exists: $lock_dir"
 }
 
 [[ -f "$build_info" ]] || fail "missing product build identity: $build_info"
@@ -210,6 +200,8 @@ fi
 
 [[ "$(realpath "$command_link")" == "$(realpath "$installed_cli")" ]] || fail "command link does not resolve to installed CLI"
 [[ "$(sha256 "$installed_cli")" == "$(tr -d '[:space:]' < "$owner_record")" ]] || fail "installed CLI verification failed"
+
+cli_prune_recoveries "$bin_dir"
 
 printf 'Installed CLI: %s\n' "$installed_cli"
 printf 'Command link:  %s -> %s\n' "$command_link" "$(readlink "$command_link")"
